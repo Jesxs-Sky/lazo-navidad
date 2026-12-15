@@ -1,7 +1,7 @@
 import { initializeApp, getApps } from 'firebase/app';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import {
-  getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   setDoc,
@@ -11,12 +11,12 @@ import {
 } from 'firebase/firestore';
 
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim(),
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim(),
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim(),
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim(),
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim(),
+  appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim(),
 };
 
 const hasConfig = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
@@ -25,10 +25,26 @@ const app = hasConfig
     ? getApps()[0]
     : initializeApp(firebaseConfig)
   : null;
-const db = app ? getFirestore(app) : null;
+const db = app
+  ? initializeFirestore(app, {
+      experimentalForceLongPolling: true,
+    })
+  : null;
 const auth = app ? getAuth(app) : null;
 
 let authPromise = null;
+
+function withTimeout(promise, ms = 12000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(
+        () => reject(new Error('Tiempo de espera agotado al conectar con Firestore.')),
+        ms
+      )
+    ),
+  ]);
+}
 
 export function isCloudEnabled() {
   return Boolean(db && auth);
@@ -80,19 +96,21 @@ export async function createSackInCloud(sackData) {
     return { ...sackData, id, ownerUid: null };
   }
 
-  const user = await ensureAnonymousAuth();
+  const user = await withTimeout(ensureAnonymousAuth());
   const ownerUid = user?.uid || null;
   const fullSack = { ...sackData, id, ownerUid };
 
   const ref = doc(db, 'sacks', id);
-  await setDoc(ref, {
-    ownerUid,
-    ownerName: fullSack.ownerName,
-    bearColor: fullSack.bearColor,
-    bearAccessory: fullSack.bearAccessory,
-    gifts: [],
-    createdAt: serverTimestamp(),
-  });
+  await withTimeout(
+    setDoc(ref, {
+      ownerUid,
+      ownerName: fullSack.ownerName,
+      bearColor: fullSack.bearColor,
+      bearAccessory: fullSack.bearAccessory,
+      gifts: [],
+      createdAt: serverTimestamp(),
+    })
+  );
 
   return fullSack;
 }
@@ -103,7 +121,7 @@ export async function fetchSackFromCloud(sackId) {
   await ensureAnonymousAuth().catch(() => null);
 
   const ref = doc(db, 'sacks', sackId);
-  const snap = await getDoc(ref);
+  const snap = await withTimeout(getDoc(ref));
   if (!snap.exists()) return null;
 
   const data = snap.data();
@@ -120,22 +138,26 @@ export async function fetchSackFromCloud(sackId) {
 export async function addGiftToCloudSack(sackId, gift) {
   if (!db || !sackId) return;
 
-  await ensureAnonymousAuth();
+  await withTimeout(ensureAnonymousAuth());
 
   const ref = doc(db, 'sacks', sackId);
-  await updateDoc(ref, {
-    gifts: arrayUnion(gift),
-  });
+  await withTimeout(
+    updateDoc(ref, {
+      gifts: arrayUnion(gift),
+    })
+  );
 }
 
 export async function updateBearInCloudSack(sackId, bearColor, bearAccessory) {
   if (!db || !sackId) return;
 
-  await ensureAnonymousAuth();
+  await withTimeout(ensureAnonymousAuth());
 
   const ref = doc(db, 'sacks', sackId);
-  await updateDoc(ref, {
-    bearColor,
-    bearAccessory,
-  });
+  await withTimeout(
+    updateDoc(ref, {
+      bearColor,
+      bearAccessory,
+    })
+  );
 }
