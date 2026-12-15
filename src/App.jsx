@@ -1,27 +1,80 @@
-import { useEffect, useState } from 'react';
-import { Gift, Share2, Lock, Unlock, Check, ArrowLeft } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Gift,
+  Share2,
+  Lock,
+  Unlock,
+  ArrowLeft,
+  Palette,
+  Calendar,
+  SlidersHorizontal,
+  RefreshCw,
+  Tag,
+} from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
-import SantaDiorama from './components/SantaDiorama.jsx';
+import SantaScene3D from './components/SantaScene3D.jsx';
 import GiftModal from './components/GiftModal.jsx';
+import ShareModal from './components/ShareModal.jsx';
 import LegalModal from './components/LegalModal.jsx';
 import CookieBanner from './components/CookieBanner.jsx';
 import {
   BEAR_COLORS,
   BEAR_ACCESSORIES,
   GIFT_BOXES,
+  GIFT_FONTS,
+  GIFT_TAGS,
   INITIAL_SAMPLE_GIFTS,
+  getDaysUntilChristmas,
 } from './data/catalog.js';
 import {
   loadLocalSack,
   saveLocalSack,
   clearAllUserData,
-  encodeSackToUrl,
-  decodeSackFromUrl,
 } from './utils/storage.js';
+import {
+  parseCurrentRoute,
+  navigateTo,
+  buildShareableSackUrl,
+} from './utils/router.js';
+import {
+  ensureAnonymousAuth,
+  createSackInCloud,
+  fetchSackFromCloud,
+  addGiftToCloudSack,
+  updateBearInCloudSack,
+} from './utils/firebaseSacks.js';
+
+function decodeSharedPayload(raw) {
+  try {
+    if (!raw) return null;
+    const parsed = JSON.parse(decodeURIComponent(atob(raw)));
+    if (!parsed.o) return null;
+    return {
+      ownerName: String(parsed.o).slice(0, 32),
+      bearColor: parsed.c || 'miel',
+      bearAccessory: parsed.a || 'bufanda',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isChristmasDayOrLater() {
+  const now = new Date();
+  const month = now.getMonth(); // 0 = enero, 11 = diciembre
+  const day = now.getDate();
+  return month === 11 && day >= 25;
+}
 
 export default function App() {
   const [view, setView] = useState('landing'); // 'landing' | 'create' | 'sack'
   const [sack, setSack] = useState(null);
+  const [isOwnSack, setIsOwnSack] = useState(false);
+
+  // Estados de carga y sincronización en la nube
+  const [isLoadingSack, setIsLoadingSack] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [syncError, setSyncError] = useState('');
 
   // Estado del formulario de creación
   const [ownerInput, setOwnerInput] = useState('');
@@ -32,165 +85,552 @@ export default function App() {
 
   // Estados de interacción en la vista del saco
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
-  const [isDec25Preview, setIsDec25Preview] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isPreview25Url, setIsPreview25Url] = useState(false);
+  const [isCustomizingBear, setIsCustomizingBear] = useState(false);
   const [openedGift, setOpenedGift] = useState(null);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [dropCounter, setDropCounter] = useState(0);
+  const [lastDroppedBoxId, setLastDroppedBoxId] = useState('carmesi');
+
+  // Demo interactiva en portada
+  const [sampleCardOpen, setSampleCardOpen] = useState(false);
 
   // Modal legal
   const [legalTab, setLegalTab] = useState(null);
 
-  useEffect(() => {
-    const sharedFromUrl = decodeSackFromUrl();
-    const savedLocal = loadLocalSack();
+  // Referencia para fotografiar el canvas 3D
+  const sceneCaptureRef = useRef(null);
 
-    if (sharedFromUrl) {
-      const merged = {
-        ...sharedFromUrl,
-        gifts:
-          savedLocal && savedLocal.ownerName === sharedFromUrl.ownerName
-            ? savedLocal.gifts
-            : INITIAL_SAMPLE_GIFTS,
-      };
-      setSack(merged);
-      setView('sack');
-    } else if (savedLocal) {
-      setSack(savedLocal);
-    }
+  const daysLeft = getDaysUntilChristmas();
+  const canOpenGifts = isChristmasDayOrLater() || isPreview25Url;
+
+  // Inicializa la sesión anónima al entrar
+  useEffect(() => {
+    ensureAnonymousAuth().catch(() => {});
   }, []);
 
-  const handleCreateSack = (event) => {
-    event.preventDefault();
-    if (!ownerInput.trim() || !acceptedTerms || !acceptedAge) return;
+  // Sincronización con el historial del navegador, Auth y Firestore
+  useEffect(() => {
+    let active = true;
 
-    const newSack = {
+    const syncRoute = async () => {
+      const route = parseCurrentRoute();
+      const savedLocal = loadLocalSack();
+      setIsPreview25Url(Boolean(route.preview25));
+      setSyncError('');
+
+      // 1. Ruta con ID de saco en Firestore (#/saco?id=...)
+      if (route.sackId) {
+        setView('sack');
+        const localMatchesId = Boolean(savedLocal && savedLocal.id === route.sackId);
+
+        if (localMatchesId) {
+          setSack(savedLocal);
+          setIsOwnSack(true);
+        } else {
+          setIsOwnSack(false);
+        }
+
+        setIsLoadingSack(true);
+        try {
+          const [authUser, cloudSack] = await Promise.all([
+            ensureAnonymousAuth().catch(() => null),
+            fetchSackFromCloud(route.sackId),
+          ]);
+          if (!active) return;
+
+          if (cloudSack) {
+            const verifiedOwner = cloudSack.ownerUid
+              ? Boolean(authUser?.uid && authUser.uid === cloudSack.ownerUid)
+              : localMatchesId;
+
+            setSack(cloudSack);
+            setIsOwnSack(verifiedOwner);
+
+            if (verifiedOwner) {
+              saveLocalSack(cloudSack);
+            }
+          } else if (!localMatchesId) {
+            setSyncError('No encontramos este saco. Verifica que el enlace esté completo.');
+          }
+        } catch {
+          if (active && !localMatchesId) {
+            setSyncError('No pudimos conectar con el servidor en este momento. Intenta recargar.');
+          }
+        } finally {
+          if (active) setIsLoadingSack(false);
+        }
+        return;
+      }
+
+      // 2. Compatibilidad con enlaces codificados antiguos (?s=...)
+      const sharedFromUrl = decodeSharedPayload(route.sharedParam);
+      if (sharedFromUrl) {
+        const ownsThis = Boolean(
+          savedLocal && savedLocal.ownerName === sharedFromUrl.ownerName
+        );
+        setIsOwnSack(ownsThis);
+        setSack({
+          ...sharedFromUrl,
+          gifts: ownsThis ? savedLocal.gifts : INITIAL_SAMPLE_GIFTS,
+        });
+        setView('sack');
+        return;
+      }
+
+      // 3. Vista /saco sin parámetros -> abrir el saco guardado localmente
+      if (route.view === 'sack') {
+        if (!savedLocal) {
+          navigateTo('/crear', { replace: true });
+          return;
+        }
+        setSack(savedLocal);
+        setIsOwnSack(true);
+        setView('sack');
+
+        if (savedLocal.id) {
+          Promise.all([
+            ensureAnonymousAuth().catch(() => null),
+            fetchSackFromCloud(savedLocal.id),
+          ])
+            .then(([authUser, cloudSack]) => {
+              if (!active || !cloudSack) return;
+              const verifiedOwner = cloudSack.ownerUid
+                ? Boolean(authUser?.uid && authUser.uid === cloudSack.ownerUid)
+                : true;
+              setSack(cloudSack);
+              setIsOwnSack(verifiedOwner);
+              if (verifiedOwner) {
+                saveLocalSack(cloudSack);
+              }
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      if (savedLocal && !sack) {
+        setSack(savedLocal);
+        setIsOwnSack(true);
+      }
+
+      setView(route.view);
+
+      if (route.sectionId) {
+        requestAnimationFrame(() => {
+          const el = document.getElementById(route.sectionId);
+          if (el) el.scrollIntoView({ behavior: 'smooth' });
+        });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    };
+
+    syncRoute();
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('app:navigate', syncRoute);
+    return () => {
+      active = false;
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('app:navigate', syncRoute);
+    };
+  }, []);
+
+  const handleNavigateSection = (sectionId) => {
+    if (view !== 'landing') {
+      navigateTo(`/${sectionId}`);
+    } else {
+      const el = document.getElementById(sectionId);
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  const handleCreateSack = async (event) => {
+    event.preventDefault();
+    if (!ownerInput.trim() || !acceptedTerms || !acceptedAge || isSubmitting) return;
+
+    setIsSubmitting(true);
+    setSyncError('');
+
+    const draftSack = {
       ownerName: ownerInput.trim().slice(0, 32),
       bearColor,
       bearAccessory,
-      gifts: INITIAL_SAMPLE_GIFTS,
+      gifts: [],
     };
 
-    setSack(newSack);
-    saveLocalSack(newSack);
-    const shareUrl = encodeSackToUrl(newSack);
-    window.history.replaceState({}, '', shareUrl);
-    setView('sack');
+    try {
+      const createdSack = await createSackInCloud(draftSack);
+      setSack(createdSack);
+      setIsOwnSack(true);
+      saveLocalSack(createdSack);
+
+      const fullUrl = buildShareableSackUrl(createdSack);
+      const hashPart = fullUrl.slice(fullUrl.indexOf('#'));
+      navigateTo(hashPart);
+    } catch {
+      setSyncError('No se pudo guardar el saco en la nube. Revisa tu conexión e intenta de nuevo.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleAddGift = (newGift) => {
+  const handleUpdateBearInSack = async (nextColor, nextAccessory) => {
+    if (!sack || !isOwnSack) return;
+    const updated = {
+      ...sack,
+      bearColor: nextColor,
+      bearAccessory: nextAccessory,
+    };
+    setSack(updated);
+    saveLocalSack(updated);
+
+    if (sack.id) {
+      try {
+        await updateBearInCloudSack(sack.id, nextColor, nextAccessory);
+      } catch {
+        setSyncError('No se pudo guardar el cambio del oso en la nube.');
+      }
+    }
+  };
+
+  const handleAddGift = async (newGift) => {
     if (!sack) return;
+
     const updated = {
       ...sack,
       gifts: [...sack.gifts, newGift],
     };
     setSack(updated);
-    saveLocalSack(updated);
+    setLastDroppedBoxId(newGift.boxId || 'carmesi');
     setDropCounter((c) => c + 1);
+
+    if (isOwnSack) {
+      saveLocalSack(updated);
+    }
+
+    if (sack.id) {
+      try {
+        await addGiftToCloudSack(sack.id, newGift);
+      } catch {
+        setSyncError('El regalo se vio en pantalla, pero hubo un error al enviarlo a la nube.');
+      }
+    }
   };
 
-  const handleCopyShareLink = async () => {
-    if (!sack) return;
-    const url = encodeSackToUrl(sack);
+  const handleRefreshGifts = async () => {
+    if (!sack?.id || isLoadingSack) return;
+    setIsLoadingSack(true);
+    setSyncError('');
     try {
-      await navigator.clipboard.writeText(url);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2200);
+      const cloudSack = await fetchSackFromCloud(sack.id);
+      if (cloudSack) {
+        setSack(cloudSack);
+        if (isOwnSack) {
+          saveLocalSack(cloudSack);
+        }
+      }
     } catch {
-      window.prompt('Copia tu enlace para compartir:', url);
+      setSyncError('No se pudieron actualizar los regalos.');
+    } finally {
+      setIsLoadingSack(false);
     }
   };
 
   const handleDeleteAll = () => {
     clearAllUserData();
     setSack(null);
+    setIsOwnSack(false);
     setOwnerInput('');
     setAcceptedTerms(false);
     setAcceptedAge(false);
-    setIsDec25Preview(false);
+    setIsCustomizingBear(false);
     setOpenedGift(null);
-    setView('landing');
+    navigateTo('/', { replace: true });
   };
 
+  const localSavedSack = loadLocalSack();
+  const currentShareUrl = sack ? buildShareableSackUrl(sack) : '';
+
+  const openedFontClass = openedGift
+    ? GIFT_FONTS.find((f) => f.id === openedGift.fontId)?.className || 'font-sans'
+    : 'font-sans';
+  const openedTag = openedGift
+    ? GIFT_TAGS.find((t) => t.id === openedGift.tagId)
+    : null;
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#11211B] text-[#F5EFE4]">
+    <div className="min-h-screen flex flex-col bg-[#FAF6EF] text-[#1F1A17]">
       <Navbar
-        onGoHome={() => setView('landing')}
-        hasSack={Boolean(sack) && view !== 'sack'}
-        onOpenSack={() => setView('sack')}
+        view={view}
+        hasSack={Boolean(localSavedSack)}
+        sackOwnerName={localSavedSack?.ownerName || ''}
+        onNavigate={(path) =>
+          path === '/saco' && localSavedSack?.id
+            ? navigateTo(`/saco?id=${encodeURIComponent(localSavedSack.id)}`)
+            : navigateTo(path)
+        }
+        onNavigateSection={handleNavigateSection}
       />
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-6 py-6 flex flex-col justify-center">
-        {/* ================= VISTA 1: PORTADA ================= */}
+      <main className="flex-1 w-full max-w-6xl mx-auto px-6">
+        {/* ================= VISTA 1: PORTADA ESTRUCTURADA ================= */}
         {view === 'landing' && (
-          <section className="flex flex-col items-center text-center max-w-xl mx-auto py-4">
-            <SantaDiorama
-              bearColorId="miel"
-              bearAccessory="bufanda"
-              gifts={INITIAL_SAMPLE_GIFTS}
-            />
+          <div className="py-8 sm:py-12 space-y-20">
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+              <div className="lg:col-span-6 text-left">
+                <div className="reveal-stagger-1 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#F2ECE1] border border-[#1F1A17]/8 text-xs text-[#5C5349] mb-5">
+                  <Calendar size={14} strokeWidth={1.5} className="text-[#2D5A44]" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    {daysLeft === 0
+                      ? 'Hoy es 25 de diciembre'
+                      : `Faltan ${daysLeft} días para abrir los regalos el 25 de diciembre`}
+                  </span>
+                </div>
 
-            <h1 className="font-display text-3xl sm:text-5xl tracking-tight text-[#F5EFE4] mt-4">
-              Un saco para tus regalos de Navidad
-            </h1>
+                <h1 className="reveal-stagger-2 font-display text-4xl sm:text-5xl lg:text-[54px] leading-[1.08] tracking-tight text-[#1F1A17]">
+                  Un saco navideño para guardar los mensajes de tus amigos
+                </h1>
 
-            <p className="text-base text-[#B8C7BF] leading-relaxed mt-3 max-w-md">
-              Personaliza tu oso junto a Santa, comparte tu enlace y guarda las dedicatorias de tus amigos hasta el 25 de diciembre.
-            </p>
+                <p className="reveal-stagger-3 text-base sm:text-lg text-[#5C5349] leading-relaxed mt-4 max-w-xl">
+                  Personaliza tu oso de peluche junto a Santa en 3D, comparte tu enlace y recibe cajas con dedicatorias que permanecerán cerradas hasta Navidad.
+                </p>
 
-            <div className="mt-7 flex flex-col items-center gap-3 w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={() => setView('create')}
-                className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-[#D1493F] hover:bg-[#BE3E35] text-[#FFFDF9] text-sm font-medium transition-colors"
-              >
-                Crear mi saco navideño
-              </button>
+                <div className="reveal-stagger-4 mt-8 flex flex-wrap items-center gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/crear')}
+                    className="px-6 py-3.5 rounded-xl bg-[#C83E34] hover:bg-[#B2332A] text-[#FFFDF9] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
+                  >
+                    Crear mi saco navideño
+                  </button>
 
-              {sack && (
-                <button
-                  type="button"
-                  onClick={() => setView('sack')}
-                  className="text-sm text-[#B8C7BF] hover:text-[#F5EFE4] transition-colors py-1"
-                >
-                  Continuar al saco de {sack.ownerName}
-                </button>
-              )}
-            </div>
-          </section>
+                  {localSavedSack ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigateTo(
+                          localSavedSack.id
+                            ? `/saco?id=${encodeURIComponent(localSavedSack.id)}`
+                            : '/saco'
+                        )
+                      }
+                      className="px-5 py-3.5 rounded-xl bg-[#FFFDF9] hover:bg-[#F2ECE1] border border-[#1F1A17]/12 text-[#1F1A17] text-sm transition-[transform,background-color] duration-150 active:scale-[0.98]"
+                    >
+                      Ir al saco de {localSavedSack.ownerName}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleNavigateSection('como-funciona')}
+                      className="px-5 py-3.5 rounded-xl bg-[#FFFDF9] hover:bg-[#F2ECE1] border border-[#1F1A17]/12 text-[#1F1A17] text-sm transition-[transform,background-color] duration-150 active:scale-[0.98]"
+                    >
+                      Cómo funciona
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 reveal-stagger-2">
+                <SantaScene3D
+                  ownerName={localSavedSack?.ownerName || 'ti'}
+                  bearColorId={localSavedSack?.bearColor || 'miel'}
+                  bearAccessory={localSavedSack?.bearAccessory || 'bufanda'}
+                  gifts={
+                    localSavedSack?.gifts?.length
+                      ? localSavedSack.gifts
+                      : INITIAL_SAMPLE_GIFTS
+                  }
+                  onSackClick={() =>
+                    navigateTo(
+                      localSavedSack
+                        ? localSavedSack.id
+                          ? `/saco?id=${encodeURIComponent(localSavedSack.id)}`
+                          : '/saco'
+                        : '/crear'
+                    )
+                  }
+                />
+              </div>
+            </section>
+
+            {/* Sección 2: Cómo funciona */}
+            <section id="como-funciona" className="pt-4 scroll-mt-24">
+              <div className="max-w-xl mb-8">
+                <h2 className="font-display text-2xl sm:text-3xl text-[#1F1A17]">
+                  Tres pasos para llenar tu saco
+                </h2>
+                <p className="text-sm sm:text-base text-[#5C5349] mt-2">
+                  Sin crear cuentas con correo ni contraseñas. Todo funciona desde tu navegador y un enlace compartible.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <article className="rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/10 p-6">
+                  <div className="w-10 h-10 rounded-xl bg-[#F2ECE1] flex items-center justify-center text-[#C83E34] mb-4">
+                    <Palette size={18} strokeWidth={1.5} aria-hidden="true" />
+                  </div>
+                  <h3 className="text-base font-medium text-[#1F1A17]">
+                    1. Elige tu oso y tu nombre
+                  </h3>
+                  <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
+                    Selecciona el color de pelaje y el accesorio del oso que acompañará a Santa junto al saco.
+                  </p>
+                </article>
+
+                <article className="rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/10 p-6">
+                  <div className="w-10 h-10 rounded-xl bg-[#F2ECE1] flex items-center justify-center text-[#2D5A44] mb-4">
+                    <Share2 size={18} strokeWidth={1.5} aria-hidden="true" />
+                  </div>
+                  <h3 className="text-base font-medium text-[#1F1A17]">
+                    2. Comparte tu postal y enlace
+                  </h3>
+                  <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
+                    Descarga la imagen de tu escena 3D para tus historias y deja el enlace para que tus amigos guarden sus regalos.
+                  </p>
+                </article>
+
+                <article className="rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/10 p-6">
+                  <div className="w-10 h-10 rounded-xl bg-[#F2ECE1] flex items-center justify-center text-[#C49A45] mb-4">
+                    <Gift size={18} strokeWidth={1.5} aria-hidden="true" />
+                  </div>
+                  <h3 className="text-base font-medium text-[#1F1A17]">
+                    3. Ábrelos el 25 de diciembre
+                  </h3>
+                  <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
+                    Verás quién dejó cada regalo desde el primer momento, pero las cartas se revelan en Navidad.
+                  </p>
+                </article>
+              </div>
+            </section>
+
+            {/* Sección 3: Vista previa de apertura */}
+            <section
+              id="apertura-navidad"
+              className="rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/10 p-6 sm:p-10 scroll-mt-24"
+            >
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                <div className="lg:col-span-5">
+                  <h2 className="font-display text-2xl sm:text-3xl text-[#1F1A17]">
+                    El misterio se guarda hasta Navidad
+                  </h2>
+                  <p className="text-sm sm:text-base text-[#5C5349] leading-relaxed mt-3">
+                    Mientras llegan los regalos, cada paquete muestra únicamente el nombre de quien lo envió. Cuando llega el 25 de diciembre, las cajas se transforman en postales abiertas.
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => setSampleCardOpen((prev) => !prev)}
+                    className="mt-5 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F2ECE1] hover:bg-[#E7DEC9] text-[#1F1A17] text-xs font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
+                  >
+                    {sampleCardOpen ? (
+                      <>
+                        <Lock size={14} strokeWidth={1.5} aria-hidden="true" />
+                        Ver paquete sellado
+                      </>
+                    ) : (
+                      <>
+                        <Unlock size={14} strokeWidth={1.5} aria-hidden="true" />
+                        Probar cómo se abre una tarjeta
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="lg:col-span-7">
+                  {!sampleCardOpen ? (
+                    <div
+                      key="closed-preview"
+                      className="rounded-2xl bg-[#FAF6EF] border border-[#1F1A17]/10 p-6 flex items-center justify-between gap-4 animate-card-reveal"
+                    >
+                      <div className="flex items-center gap-4">
+                        <span
+                          className="w-12 h-12 rounded-xl bg-[#C83E34] relative shrink-0"
+                          aria-hidden="true"
+                        >
+                          <span className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-2 bg-[#E7C88B]" />
+                          <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-2 bg-[#E7C88B]" />
+                        </span>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="text-base font-medium text-[#1F1A17]">De Sofía</p>
+                            <span className="px-2 py-0.5 rounded-md bg-[#F2ECE1] text-[11px] text-[#2D5A44] font-medium">
+                              Con cariño
+                            </span>
+                          </div>
+                          <p className="text-sm text-[#5C5349] mt-0.5">
+                            Guardado en el saco · Disponible el 25 de diciembre
+                          </p>
+                        </div>
+                      </div>
+                      <Lock size={18} strokeWidth={1.5} className="text-[#5C5349] shrink-0" />
+                    </div>
+                  ) : (
+                    <div
+                      key="open-preview"
+                      className="rounded-2xl bg-[#FAF6EF] border border-[#C49A45] p-6 animate-postcard-open"
+                    >
+                      <div className="flex items-center justify-between gap-4 mb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-display text-lg text-[#1F1A17]">De Sofía</span>
+                          <span className="px-2 py-0.5 rounded-md bg-[#F2ECE1] text-[11px] text-[#2D5A44] font-medium">
+                            Con cariño
+                          </span>
+                        </div>
+                        <span className="text-xs text-[#2D5A44] font-medium">
+                          25 de diciembre
+                        </span>
+                      </div>
+                      <p className="text-sm sm:text-base leading-relaxed text-[#5C5349]">
+                        Gracias por todas las risas de este año. Que el próximo venga lleno de proyectos increíbles.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          </div>
         )}
 
         {/* ================= VISTA 2: CREAR Y PERSONALIZAR ================= */}
         {view === 'create' && (
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-4">
-            <div className="lg:col-span-6">
-              <SantaDiorama
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-8 sm:py-12">
+            <div className="lg:col-span-6 reveal-stagger-1">
+              <SantaScene3D
                 ownerName={ownerInput || 'ti'}
                 bearColorId={bearColor}
                 bearAccessory={bearAccessory}
                 gifts={INITIAL_SAMPLE_GIFTS}
+                interactiveHint="Gira la escena 3D para revisar tu oso desde cualquier ángulo"
               />
             </div>
 
-            <div className="lg:col-span-6 rounded-2xl bg-[#182C24] border border-[#F5EFE4]/10 p-6 sm:p-8">
+            <div className="lg:col-span-6 rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/10 p-6 sm:p-8 reveal-stagger-2">
               <button
                 type="button"
-                onClick={() => setView('landing')}
-                className="inline-flex items-center gap-1.5 text-xs text-[#B8C7BF] hover:text-[#F5EFE4] transition-colors mb-4"
+                onClick={() => navigateTo('/')}
+                className="inline-flex items-center gap-1.5 text-xs text-[#5C5349] hover:text-[#1F1A17] transition-colors mb-4"
               >
                 <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
                 Volver al inicio
               </button>
 
-              <h1 className="font-display text-2xl sm:text-3xl text-[#F5EFE4]">
-                Prepara tu escena
+              <h1 className="font-display text-2xl sm:text-3xl text-[#1F1A17]">
+                Prepara tu escena navideña
               </h1>
-              <p className="text-sm text-[#B8C7BF] mt-1.5">
-                Elige cómo se verá tu oso acompañando a Santa.
+              <p className="text-sm text-[#5C5349] mt-1.5">
+                Los cambios se reflejan al instante sobre el modelo 3D.
               </p>
+
+              {syncError && (
+                <p role="alert" className="mt-4 p-3 rounded-xl bg-[#C83E34]/10 text-xs text-[#C83E34]">
+                  {syncError}
+                </p>
+              )}
 
               <form onSubmit={handleCreateSack} className="mt-6 space-y-5">
                 <div>
-                  <label htmlFor="owner-name" className="block text-sm text-[#F5EFE4] mb-1.5">
+                  <label htmlFor="owner-name" className="block text-sm font-medium text-[#1F1A17] mb-1.5">
                     Tu nombre o apodo
                   </label>
                   <input
@@ -201,13 +641,15 @@ export default function App() {
                     value={ownerInput}
                     onChange={(e) => setOwnerInput(e.target.value)}
                     placeholder="Ej. Jesús"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#11211B] border border-[#F5EFE4]/12 text-[#F5EFE4] placeholder-[#B8C7BF]/45 text-sm"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6EF] border border-[#1F1A17]/15 text-[#1F1A17] placeholder-[#7A7065] text-sm"
                   />
                 </div>
 
                 <div>
-                  <span className="block text-sm text-[#F5EFE4] mb-2">Color del oso</span>
-                  <div className="flex flex-wrap gap-2.5">
+                  <span className="block text-sm font-medium text-[#1F1A17] mb-2">
+                    Color del oso
+                  </span>
+                  <div className="flex flex-wrap gap-2">
                     {BEAR_COLORS.map((color) => {
                       const active = color.id === bearColor;
                       return (
@@ -216,14 +658,14 @@ export default function App() {
                           type="button"
                           onClick={() => setBearColor(color.id)}
                           aria-pressed={active}
-                          className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs border transition-colors ${
+                          className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs border transition-[transform,background-color,border-color] duration-150 active:scale-[0.98] ${
                             active
-                              ? 'bg-[#20382E] border-[#C8A464] text-[#F5EFE4]'
-                              : 'bg-[#11211B] border-[#F5EFE4]/10 text-[#B8C7BF] hover:text-[#F5EFE4]'
+                              ? 'bg-[#F2ECE1] border-[#C83E34] text-[#1F1A17] font-medium'
+                              : 'bg-[#FAF6EF] border-[#1F1A17]/10 text-[#5C5349] hover:text-[#1F1A17]'
                           }`}
                         >
                           <span
-                            className="w-3.5 h-3.5 rounded-full border border-[#F5EFE4]/20"
+                            className="w-3.5 h-3.5 rounded-full border border-[#1F1A17]/20"
                             style={{ backgroundColor: color.body }}
                             aria-hidden="true"
                           />
@@ -235,7 +677,9 @@ export default function App() {
                 </div>
 
                 <div>
-                  <span className="block text-sm text-[#F5EFE4] mb-2">Accesorio</span>
+                  <span className="block text-sm font-medium text-[#1F1A17] mb-2">
+                    Accesorio
+                  </span>
                   <div className="grid grid-cols-2 gap-2.5">
                     {BEAR_ACCESSORIES.map((acc) => {
                       const active = acc.id === bearAccessory;
@@ -245,10 +689,10 @@ export default function App() {
                           type="button"
                           onClick={() => setBearAccessory(acc.id)}
                           aria-pressed={active}
-                          className={`px-3 py-2 rounded-xl text-xs text-left border transition-colors ${
+                          className={`px-3.5 py-2.5 rounded-xl text-xs text-left border transition-[transform,background-color,border-color] duration-150 active:scale-[0.98] ${
                             active
-                              ? 'bg-[#20382E] border-[#C8A464] text-[#F5EFE4]'
-                              : 'bg-[#11211B] border-[#F5EFE4]/10 text-[#B8C7BF] hover:text-[#F5EFE4]'
+                              ? 'bg-[#F2ECE1] border-[#C83E34] text-[#1F1A17] font-medium'
+                              : 'bg-[#FAF6EF] border-[#1F1A17]/10 text-[#5C5349] hover:text-[#1F1A17]'
                           }`}
                         >
                           {acc.name}
@@ -258,22 +702,21 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Casillas explícitas de consentimiento y edad */}
-                <div className="space-y-2.5 pt-2 border-t border-[#F5EFE4]/10">
-                  <label className="flex items-start gap-2.5 text-xs text-[#B8C7BF] cursor-pointer">
+                <div className="space-y-2.5 pt-3 border-t border-[#1F1A17]/10">
+                  <label className="flex items-start gap-2.5 text-xs text-[#5C5349] cursor-pointer">
                     <input
                       type="checkbox"
                       required
                       checked={acceptedTerms}
                       onChange={(e) => setAcceptedTerms(e.target.checked)}
-                      className="mt-0.5 rounded accent-[#D1493F]"
+                      className="mt-0.5 rounded accent-[#C83E34]"
                     />
                     <span>
                       He leído y acepto la{' '}
                       <button
                         type="button"
                         onClick={() => setLegalTab('privacidad')}
-                        className="underline text-[#F5EFE4] hover:text-[#C8A464]"
+                        className="underline text-[#1F1A17] hover:text-[#C83E34]"
                       >
                         Política de privacidad
                       </button>{' '}
@@ -281,7 +724,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setLegalTab('terminos')}
-                        className="underline text-[#F5EFE4] hover:text-[#C8A464]"
+                        className="underline text-[#1F1A17] hover:text-[#C83E34]"
                       >
                         Términos del servicio
                       </button>
@@ -289,13 +732,13 @@ export default function App() {
                     </span>
                   </label>
 
-                  <label className="flex items-start gap-2.5 text-xs text-[#B8C7BF] cursor-pointer">
+                  <label className="flex items-start gap-2.5 text-xs text-[#5C5349] cursor-pointer">
                     <input
                       type="checkbox"
                       required
                       checked={acceptedAge}
                       onChange={(e) => setAcceptedAge(e.target.checked)}
-                      className="mt-0.5 rounded accent-[#D1493F]"
+                      className="mt-0.5 rounded accent-[#C83E34]"
                     />
                     <span>
                       Confirmo tener al menos 14 años o contar con el permiso de madre, padre o tutor.
@@ -305,9 +748,12 @@ export default function App() {
 
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-[#D1493F] hover:bg-[#BE3E35] text-[#FFFDF9] text-sm font-medium transition-colors"
+                  disabled={isSubmitting}
+                  className="w-full py-3.5 rounded-xl bg-[#C83E34] hover:bg-[#B2332A] disabled:opacity-60 text-[#FFFDF9] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
                 >
-                  Generar enlace de mi saco
+                  {isSubmitting
+                    ? 'Creando tu saco en la nube...'
+                    : 'Generar enlace y postal de mi saco'}
                 </button>
               </form>
             </div>
@@ -315,196 +761,333 @@ export default function App() {
         )}
 
         {/* ================= VISTA 3: SACO COMPARTIDO ================= */}
-        {view === 'sack' && sack && (
-          <section className="flex flex-col items-center text-center max-w-2xl mx-auto py-2">
-            <SantaDiorama
-              ownerName={sack.ownerName}
-              bearColorId={sack.bearColor}
-              bearAccessory={sack.bearAccessory}
-              gifts={sack.gifts}
-              dropTrigger={dropCounter}
-            />
-
-            <h1 className="font-display text-3xl sm:text-4xl text-[#F5EFE4] mt-3">
-              El saco de {sack.ownerName}
-            </h1>
-            <p className="text-sm text-[#B8C7BF] mt-1.5">
-              {isDec25Preview
-                ? 'Ya es 25 de diciembre. Toca cualquier regalo para leer su dedicatoria.'
-                : 'Los mensajes permanecerán guardados hasta el 25 de diciembre.'}
-            </p>
-
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setIsGiftModalOpen(true)}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#D1493F] hover:bg-[#BE3E35] text-[#FFFDF9] text-sm font-medium transition-colors"
+        {view === 'sack' && (
+          <section className="max-w-3xl mx-auto py-8 sm:py-10">
+            {syncError && (
+              <div
+                role="alert"
+                className="mb-6 p-4 rounded-2xl bg-[#FFFDF9] border border-[#C83E34]/35 text-sm text-[#C83E34] flex items-center justify-between gap-4"
               >
-                <Gift size={16} strokeWidth={1.5} aria-hidden="true" />
-                Dejar un regalo
-              </button>
-
-              <button
-                type="button"
-                onClick={handleCopyShareLink}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#182C24] hover:bg-[#20382E] border border-[#F5EFE4]/12 text-[#F5EFE4] text-sm transition-colors"
-              >
-                {copiedLink ? (
-                  <>
-                    <Check size={16} strokeWidth={1.5} className="text-[#C8A464]" aria-hidden="true" />
-                    Enlace copiado
-                  </>
-                ) : (
-                  <>
-                    <Share2 size={16} strokeWidth={1.5} aria-hidden="true" />
-                    Compartir enlace
-                  </>
-                )}
-              </button>
-            </div>
-
-            <div className="w-full mt-10 text-left">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-sm font-medium text-[#F5EFE4]">
-                  Regalos guardados ({sack.gifts.length})
-                </h2>
-
+                <span>{syncError}</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsDec25Preview((prev) => !prev);
-                    setOpenedGift(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs text-[#C8A464] hover:underline"
+                  onClick={() => navigateTo('/crear')}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#C83E34] text-[#FFFDF9] text-xs font-medium shrink-0"
                 >
-                  {isDec25Preview ? (
-                    <>
-                      <Lock size={14} strokeWidth={1.5} aria-hidden="true" />
-                      Volver a vista previa cerrada
-                    </>
-                  ) : (
-                    <>
-                      <Unlock size={14} strokeWidth={1.5} aria-hidden="true" />
-                      Simular apertura del 25 de diciembre
-                    </>
-                  )}
+                  Crear saco nuevo
                 </button>
               </div>
+            )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {sack.gifts.map((gift) => {
-                  const boxStyle =
-                    GIFT_BOXES.find((b) => b.id === gift.boxId) || GIFT_BOXES[0];
+            {sack ? (
+              <>
+                <div className="reveal-stagger-1">
+                  <SantaScene3D
+                    ownerName={sack.ownerName}
+                    bearColorId={sack.bearColor}
+                    bearAccessory={sack.bearAccessory}
+                    gifts={sack.gifts}
+                    dropTrigger={dropCounter}
+                    lastDroppedBoxId={lastDroppedBoxId}
+                    captureRef={sceneCaptureRef}
+                    onSackClick={() => setIsGiftModalOpen(true)}
+                    interactiveHint="Toca el saco 3D para dejar un regalo o arrastra para girar"
+                  />
+                </div>
 
-                  return (
+                <div className="text-center mt-6 reveal-stagger-2">
+                  <h1 className="font-display text-3xl sm:text-4xl text-[#1F1A17]">
+                    El saco de {sack.ownerName}
+                  </h1>
+                  <p className="text-sm sm:text-base text-[#5C5349] mt-1.5">
+                    {canOpenGifts
+                      ? 'Ya es 25 de diciembre. Selecciona cualquier caja para abrir su postal.'
+                      : 'Los mensajes permanecerán guardados dentro del saco hasta el 25 de diciembre.'}
+                  </p>
+
+                  {/* Barra de acciones */}
+                  <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                     <button
-                      key={gift.id}
                       type="button"
-                      disabled={!isDec25Preview}
-                      onClick={() => isDec25Preview && setOpenedGift(gift)}
-                      className={`flex items-center justify-between gap-3 p-4 rounded-xl border text-left transition-colors ${
-                        isDec25Preview
-                          ? 'bg-[#182C24] border-[#C8A464]/40 hover:bg-[#20382E] cursor-pointer'
-                          : 'bg-[#182C24]/70 border-[#F5EFE4]/10 cursor-default'
-                      }`}
+                      onClick={() => setIsGiftModalOpen(true)}
+                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#C83E34] hover:bg-[#B2332A] text-[#FFFDF9] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className="w-8 h-8 rounded-lg shrink-0 relative"
-                          style={{ backgroundColor: boxStyle.box }}
-                          aria-hidden="true"
-                        >
-                          <span
-                            className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1.5"
-                            style={{ backgroundColor: boxStyle.ribbon }}
-                          />
+                      <Gift size={16} strokeWidth={1.5} aria-hidden="true" />
+                      Dejar un regalo
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsShareModalOpen(true)}
+                      className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#FFFDF9] hover:bg-[#F2ECE1] border border-[#1F1A17]/12 text-[#1F1A17] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
+                    >
+                      <Share2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                      Compartir postal y enlace
+                    </button>
+
+                    {isOwnSack && (
+                      <button
+                        type="button"
+                        onClick={() => setIsCustomizingBear((prev) => !prev)}
+                        className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[#FFFDF9] hover:bg-[#F2ECE1] border border-[#1F1A17]/12 text-[#5C5349] hover:text-[#1F1A17] text-sm transition-[transform,background-color] duration-150 active:scale-[0.98]"
+                      >
+                        <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
+                        Personalizar oso
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Panel desplegable de edición rápida del oso (solo dueño verificado) */}
+                {isCustomizingBear && isOwnSack && (
+                  <div className="mt-6 rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/12 p-5 animate-card-reveal">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <span className="block text-xs font-medium text-[#1F1A17] mb-2">
+                          Color de pelaje
                         </span>
-                        <div className="truncate">
-                          <p className="text-sm font-medium text-[#F5EFE4] truncate">
-                            De {gift.sender}
-                          </p>
-                          <p className="text-xs text-[#B8C7BF]">
-                            {isDec25Preview ? 'Toca para leer mensaje' : 'Disponible el 25 de diciembre'}
-                          </p>
+                        <div className="flex flex-wrap gap-2">
+                          {BEAR_COLORS.map((color) => {
+                            const active = color.id === sack.bearColor;
+                            return (
+                              <button
+                                key={color.id}
+                                type="button"
+                                onClick={() => handleUpdateBearInSack(color.id, sack.bearAccessory)}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border transition-[transform,background-color,border-color] duration-150 active:scale-[0.98] ${
+                                  active
+                                    ? 'bg-[#F2ECE1] border-[#C83E34] text-[#1F1A17] font-medium'
+                                    : 'bg-[#FAF6EF] border-[#1F1A17]/10 text-[#5C5349]'
+                                }`}
+                              >
+                                <span
+                                  className="w-3 h-3 rounded-full"
+                                  style={{ backgroundColor: color.body }}
+                                />
+                                {color.name}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
-                      <span className="text-[#B8C7BF] shrink-0">
-                        {isDec25Preview ? (
-                          <Unlock size={16} strokeWidth={1.5} aria-hidden="true" />
-                        ) : (
-                          <Lock size={16} strokeWidth={1.5} aria-hidden="true" />
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                      <div>
+                        <span className="block text-xs font-medium text-[#1F1A17] mb-2">
+                          Accesorio
+                        </span>
+                        <div className="flex flex-wrap gap-2">
+                          {BEAR_ACCESSORIES.map((acc) => {
+                            const active = acc.id === sack.bearAccessory;
+                            return (
+                              <button
+                                key={acc.id}
+                                type="button"
+                                onClick={() => handleUpdateBearInSack(sack.bearColor, acc.id)}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs border transition-[transform,background-color,border-color] duration-150 active:scale-[0.98] ${
+                                  active
+                                    ? 'bg-[#F2ECE1] border-[#C83E34] text-[#1F1A17] font-medium'
+                                    : 'bg-[#FAF6EF] border-[#1F1A17]/10 text-[#5C5349]'
+                                }`}
+                              >
+                                {acc.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
-            {openedGift && isDec25Preview && (
-              <div
-                role="region"
-                aria-label={`Mensaje de ${openedGift.sender}`}
-                className="w-full mt-6 p-6 rounded-2xl bg-[#F5EFE4] text-[#11211B] text-left border border-[#C8A464]"
-              >
-                <div className="flex items-center justify-between gap-4 mb-2">
-                  <span className="font-display text-lg text-[#11211B]">
-                    De {openedGift.sender}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setOpenedGift(null)}
-                    className="text-xs text-[#11211B]/70 hover:text-[#11211B]"
-                  >
-                    Cerrar tarjeta
-                  </button>
+                {/* Lista de regalos recibidos */}
+                <div className="mt-10 reveal-stagger-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <h2 className="text-base font-medium text-[#1F1A17] tabular-nums">
+                      Regalos guardados ({sack.gifts.length})
+                    </h2>
+
+                    {sack.id && (
+                      <button
+                        type="button"
+                        onClick={handleRefreshGifts}
+                        disabled={isLoadingSack}
+                        className="inline-flex items-center gap-1.5 text-xs text-[#2D5A44] font-medium hover:underline disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          size={13}
+                          strokeWidth={1.5}
+                          className={isLoadingSack ? 'animate-spin' : ''}
+                          aria-hidden="true"
+                        />
+                        {isLoadingSack ? 'Sincronizando...' : 'Actualizar regalos'}
+                      </button>
+                    )}
+                  </div>
+
+                  {sack.gifts.length === 0 ? (
+                    <div className="rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/10 p-8 text-center">
+                      <p className="text-sm text-[#5C5349]">
+                        Todavía no hay regalos en este saco. Toca{' '}
+                        <strong className="text-[#1F1A17] font-medium">Dejar un regalo</strong> o
+                        comparte el enlace para recibir el primero.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {sack.gifts.map((gift) => {
+                        const boxStyle =
+                          GIFT_BOXES.find((b) => b.id === gift.boxId) || GIFT_BOXES[0];
+                        const tagInfo = GIFT_TAGS.find((t) => t.id === gift.tagId);
+
+                        return (
+                          <button
+                            key={gift.id}
+                            type="button"
+                            disabled={!canOpenGifts}
+                            onClick={() => canOpenGifts && setOpenedGift(gift)}
+                            className={`flex items-center justify-between gap-3 p-4 rounded-xl border text-left transition-[transform,background-color,border-color] duration-150 ${
+                              canOpenGifts
+                                ? 'bg-[#FFFDF9] border-[#C49A45] hover:bg-[#F2ECE1] cursor-pointer active:scale-[0.98]'
+                                : 'bg-[#FFFDF9] border-[#1F1A17]/10 cursor-default'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className="w-9 h-9 rounded-lg shrink-0 relative border border-[#1F1A17]/10"
+                                style={{ backgroundColor: boxStyle.box }}
+                                aria-hidden="true"
+                              >
+                                <span
+                                  className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1.5"
+                                  style={{ backgroundColor: boxStyle.ribbon }}
+                                />
+                                <span
+                                  className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-1.5"
+                                  style={{ backgroundColor: boxStyle.ribbon }}
+                                />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="text-sm font-medium text-[#1F1A17] truncate">
+                                    De {gift.sender}
+                                  </p>
+                                  {tagInfo && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F2ECE1] text-[11px] text-[#2D5A44] font-medium">
+                                      <Tag size={9} strokeWidth={1.7} aria-hidden="true" />
+                                      {tagInfo.label}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-[#5C5349] mt-0.5">
+                                  {canOpenGifts
+                                    ? 'Toca para abrir postal'
+                                    : 'Disponible el 25 de diciembre'}
+                                </p>
+                              </div>
+                            </div>
+
+                            <span className="text-[#5C5349] shrink-0">
+                              {canOpenGifts ? (
+                                <Unlock size={16} strokeWidth={1.5} className="text-[#2D5A44]" aria-hidden="true" />
+                              ) : (
+                                <Lock size={16} strokeWidth={1.5} aria-hidden="true" />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                <p className="text-sm leading-relaxed text-[#11211B]/90">
-                  {openedGift.message}
-                </p>
-              </div>
+
+                {/* Tarjeta postal abierta el 25 de diciembre */}
+                {openedGift && canOpenGifts && (
+                  <div
+                    key={openedGift.id}
+                    role="region"
+                    aria-label={`Mensaje de ${openedGift.sender}`}
+                    className="mt-6 p-6 rounded-2xl bg-[#FFFDF9] text-[#1F1A17] text-left border border-[#C49A45] shadow-sm animate-postcard-open"
+                  >
+                    <div className="flex items-center justify-between gap-4 mb-2.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-display text-xl text-[#1F1A17]">
+                          De {openedGift.sender}
+                        </span>
+                        {openedTag && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#F2ECE1] text-xs text-[#2D5A44] font-medium">
+                            <Tag size={11} strokeWidth={1.7} aria-hidden="true" />
+                            {openedTag.label}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOpenedGift(null)}
+                        className="text-xs text-[#5C5349] hover:text-[#1F1A17]"
+                      >
+                        Cerrar postal
+                      </button>
+                    </div>
+                    <p
+                      className={`leading-relaxed text-[#5C5349] ${
+                        openedGift.fontId === 'handwriting'
+                          ? 'font-handwriting text-2xl'
+                          : `${openedFontClass} text-sm sm:text-base`
+                      }`}
+                    >
+                      {openedGift.message}
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : (
+              isLoadingSack && (
+                <div className="py-20 text-center text-sm text-[#5C5349]">
+                  Cargando saco navideño...
+                </div>
+              )
             )}
           </section>
         )}
       </main>
 
-      <footer className="w-full max-w-5xl mx-auto px-6 py-6 mt-8 border-t border-[#F5EFE4]/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#B8C7BF]">
-        <span>Saco Mágico · Proyecto visual navideño</span>
+      {/* Pie de página legal completo */}
+      <footer className="w-full max-w-6xl mx-auto px-6 py-8 mt-12 border-t border-[#1F1A17]/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5C5349]">
+        <span>Lazo · Regalos y dedicatorias navideñas</span>
 
         <nav aria-label="Enlaces legales" className="flex flex-wrap items-center justify-center gap-4">
           <button
             type="button"
             onClick={() => setLegalTab('privacidad')}
-            className="hover:text-[#F5EFE4] transition-colors"
+            className="hover:text-[#1F1A17] transition-colors"
           >
             Privacidad
           </button>
           <button
             type="button"
             onClick={() => setLegalTab('terminos')}
-            className="hover:text-[#F5EFE4] transition-colors"
+            className="hover:text-[#1F1A17] transition-colors"
           >
             Términos
           </button>
           <button
             type="button"
             onClick={() => setLegalTab('cookies')}
-            className="hover:text-[#F5EFE4] transition-colors"
+            className="hover:text-[#1F1A17] transition-colors"
           >
             Cookies y licencias
           </button>
           <button
             type="button"
             onClick={() => setLegalTab('responsable')}
-            className="hover:text-[#F5EFE4] transition-colors"
+            className="hover:text-[#1F1A17] transition-colors"
           >
             Responsable
           </button>
           <button
             type="button"
             onClick={handleDeleteAll}
-            className="text-[#D1493F] hover:underline"
+            className="text-[#C83E34] hover:underline"
           >
             Borrar datos
           </button>
@@ -516,6 +1099,15 @@ export default function App() {
         ownerName={sack?.ownerName || ''}
         onClose={() => setIsGiftModalOpen(false)}
         onSubmitGift={handleAddGift}
+      />
+
+      <ShareModal
+        isOpen={isShareModalOpen}
+        ownerName={sack?.ownerName || ''}
+        giftCount={sack?.gifts.length || 0}
+        shareUrl={currentShareUrl}
+        onCaptureScene={() => sceneCaptureRef.current?.()}
+        onClose={() => setIsShareModalOpen(false)}
       />
 
       <LegalModal

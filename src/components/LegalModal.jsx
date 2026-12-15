@@ -1,102 +1,155 @@
-import { useEffect, useState } from 'react';
-import { X, Trash2 } from 'lucide-react';
+import { useEffect } from 'react';
+import { X, ShieldCheck, FileText, Cookie, UserCheck, Trash2 } from 'lucide-react';
 import { LEGAL_SECTIONS } from '../data/catalog.js';
 
-const TABS = [
-  { id: 'privacidad', label: 'Privacidad' },
-  { id: 'terminos', label: 'Términos' },
-  { id: 'cookies', label: 'Cookies y licencias' },
-  { id: 'responsable', label: 'Responsable' },
-];
+const TAB_ICONS = {
+  privacidad: ShieldCheck,
+  terminos: FileText,
+  cookies: Cookie,
+  responsable: UserCheck,
+};
 
-export default function LegalModal({ activeTab, onSelectTab, onClose, onDeleteAllData }) {
-  const [deletedFeedback, setDeletedFeedback] = useState(false);
+const TAB_LABELS = {
+  privacidad: 'Privacidad',
+  terminos: 'Términos',
+  cookies: 'Cookies y licencias',
+  responsable: 'Responsable',
+};
 
+export default function LegalModal({
+  activeTab,
+  onSelectTab,
+  onClose,
+  onDeleteAllData,
+}) {
   useEffect(() => {
     if (!activeTab) return;
-    const handleKey = (event) => {
+    const handleKeyDown = (event) => {
       if (event.key === 'Escape') onClose();
     };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeTab, onClose]);
 
   if (!activeTab) return null;
 
-  const section = LEGAL_SECTIONS[activeTab] || LEGAL_SECTIONS.privacidad;
+  const sectionsList = Array.isArray(LEGAL_SECTIONS)
+    ? LEGAL_SECTIONS
+    : Object.entries(LEGAL_SECTIONS || {}).map(([id, value]) => ({
+        id,
+        ...value,
+      }));
 
-  const handleDelete = () => {
-    onDeleteAllData();
-    setDeletedFeedback(true);
-    setTimeout(() => {
-      setDeletedFeedback(false);
-      onClose();
-    }, 1100);
-  };
+  const currentSection =
+    sectionsList.find((sec) => sec.id === activeTab) || sectionsList[0];
+
+  const paragraphs = Array.isArray(currentSection?.paragraphs)
+    ? currentSection.paragraphs
+    : Array.isArray(currentSection?.blocks)
+      ? currentSection.blocks.map((b) => (typeof b === 'string' ? b : b.text || ''))
+      : [];
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="legal-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B1612]/80 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F1A17]/45 backdrop-blur-xs"
     >
-      <div className="w-full max-w-xl rounded-2xl bg-[#182C24] border border-[#F5EFE4]/10 p-6 shadow-2xl">
-        <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#F5EFE4]/10">
-          <h2 id="legal-modal-title" className="font-display text-xl text-[#F5EFE4]">
-            Información legal y privacidad
-          </h2>
+      <div className="w-full max-w-xl rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/12 p-6 shadow-xl animate-card-reveal max-h-[88vh] flex flex-col">
+        {/* Encabezado */}
+        <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#1F1A17]/10">
+          <div>
+            <p className="text-xs text-[#5C5349]">Información legal · Lazo</p>
+            <h2
+              id="legal-modal-title"
+              className="font-display text-2xl text-[#1F1A17] mt-0.5"
+            >
+              {currentSection?.title || 'Aviso legal'}
+            </h2>
+          </div>
+
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar información legal"
-            className="p-2 rounded-lg text-[#B8C7BF] hover:text-[#F5EFE4] hover:bg-[#20382E] transition-colors"
+            aria-label="Cerrar ventana legal"
+            className="p-2 rounded-lg text-[#5C5349] hover:text-[#1F1A17] hover:bg-[#F2ECE1] transition-colors"
           >
             <X size={16} strokeWidth={1.5} />
           </button>
         </div>
 
-        <nav aria-label="Secciones legales" className="flex flex-wrap gap-2 my-4">
-          {TABS.map((tab) => {
-            const isCurrent = tab.id === activeTab;
+        {/* Pestañas de navegación */}
+        <div
+          role="tablist"
+          aria-label="Secciones legales"
+          className="flex flex-wrap gap-1.5 py-3 border-b border-[#1F1A17]/10"
+        >
+          {sectionsList.map((section) => {
+            const Icon = TAB_ICONS[section.id] || FileText;
+            const isActive = section.id === currentSection?.id;
             return (
               <button
-                key={tab.id}
+                key={section.id}
                 type="button"
-                onClick={() => onSelectTab(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs transition-colors border ${
-                  isCurrent
-                    ? 'bg-[#20382E] text-[#F5EFE4] border-[#C8A464]'
-                    : 'bg-[#11211B] text-[#B8C7BF] border-[#F5EFE4]/10 hover:text-[#F5EFE4]'
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onSelectTab?.(section.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs transition-[transform,background-color,border-color] duration-150 active:scale-[0.98] ${
+                  isActive
+                    ? 'bg-[#F2ECE1] text-[#1F1A17] font-medium border border-[#C83E34]/40'
+                    : 'bg-[#FAF6EF] text-[#5C5349] hover:text-[#1F1A17] border border-transparent'
                 }`}
               >
-                {tab.label}
+                <Icon size={13} strokeWidth={1.6} aria-hidden="true" />
+                {TAB_LABELS[section.id] || section.title}
               </button>
             );
           })}
-        </nav>
-
-        <div className="space-y-3 text-sm leading-relaxed text-[#B8C7BF] min-h-[168px]">
-          <h3 className="text-base font-medium text-[#F5EFE4]">{section.title}</h3>
-          {section.paragraphs.map((text, index) => (
-            <p key={index}>{text}</p>
-          ))}
         </div>
 
-        <div className="mt-6 pt-4 border-t border-[#F5EFE4]/10 flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={handleDelete}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs bg-[#11211B] border border-[#D1493F]/40 text-[#F5EFE4] hover:bg-[#D1493F]/20 transition-colors"
-          >
-            <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
-            {deletedFeedback ? 'Datos eliminados correctamente' : 'Borrar todos mis datos'}
-          </button>
+        {/* Contenido scrollable */}
+        <div className="py-4 space-y-3 overflow-y-auto text-sm text-[#5C5349] leading-relaxed">
+          {paragraphs.map((text, index) => (
+            <p key={index}>{text}</p>
+          ))}
 
+          {(currentSection?.id === 'privacidad' ||
+            currentSection?.id === 'cookies') &&
+            onDeleteAllData && (
+              <div className="mt-4 p-4 rounded-xl bg-[#FAF6EF] border border-[#1F1A17]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-[#5C5349]">
+                  <p className="font-medium text-[#1F1A17]">
+                    Control de tus datos locales
+                  </p>
+                  <p className="mt-0.5">
+                    Elimina el saco guardado y las preferencias almacenadas en este navegador.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteAllData();
+                    onClose();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C83E34] hover:bg-[#B2332A] text-[#FFFDF9] text-xs font-medium shrink-0 transition-[transform,background-color] duration-150 active:scale-[0.98]"
+                >
+                  <Trash2 size={13} strokeWidth={1.6} aria-hidden="true" />
+                  Borrar mis datos
+                </button>
+              </div>
+            )}
+        </div>
+
+        {/* Pie del modal */}
+        <div className="pt-3 border-t border-[#1F1A17]/10 flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs bg-[#20382E] text-[#F5EFE4] hover:bg-[#2A473B] transition-colors"
+            className="px-4 py-2 rounded-xl bg-[#F2ECE1] hover:bg-[#E7DEC9] text-[#1F1A17] text-xs font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
           >
             Entendido
           </button>

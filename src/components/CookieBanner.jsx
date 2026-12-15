@@ -14,15 +14,15 @@ export default function CookieBanner({ onOpenPolicy }) {
   return (
     <aside
       aria-label="Aviso de almacenamiento local"
-      className="fixed bottom-4 inset-x-4 z-40 max-w-2xl mx-auto rounded-2xl bg-[#182C24] border border-[#F5EFE4]/15 p-4 shadow-xl"
+      className="fixed bottom-4 inset-x-4 z-40 max-w-2xl mx-auto rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/15 p-4 shadow-lg"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <p className="text-xs leading-relaxed text-[#B8C7BF]">
+        <p className="text-xs leading-relaxed text-[#5C5349]">
           Usamos únicamente almacenamiento local técnico para guardar tu saco navideño en este navegador, sin rastreadores publicitarios.{' '}
           <button
             type="button"
             onClick={onOpenPolicy}
-            className="underline text-[#F5EFE4] hover:text-[#C8A464] transition-colors"
+            className="underline text-[#1F1A17] hover:text-[#C83E34] transition-colors"
           >
             Ver detalle
           </button>
@@ -32,14 +32,14 @@ export default function CookieBanner({ onOpenPolicy }) {
           <button
             type="button"
             onClick={() => handleChoice('essential')}
-            className="px-3.5 py-2 rounded-xl text-xs border border-[#F5EFE4]/15 bg-[#11211B] text-[#F5EFE4] hover:border-[#F5EFE4]/30 transition-colors"
+            className="px-3.5 py-2 rounded-xl text-xs border border-[#1F1A17]/15 bg-[#FAF6EF] text-[#1F1A17] hover:bg-[#F2ECE1] transition-colors"
           >
             Solo esenciales
           </button>
           <button
             type="button"
             onClick={() => handleChoice('accepted')}
-            className="px-3.5 py-2 rounded-xl text-xs border border-[#F5EFE4]/15 bg-[#20382E] text-[#F5EFE4] hover:bg-[#29463A] transition-colors"
+            className="px-3.5 py-2 rounded-xl text-xs border border-[#1F1A17]/15 bg-[#F2ECE1] text-[#1F1A17] hover:bg-[#E7DEC9] font-medium transition-colors"
           >
             Aceptar
           </button>
