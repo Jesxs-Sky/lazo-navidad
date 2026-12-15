@@ -34,18 +34,6 @@ const auth = app ? getAuth(app) : null;
 
 let authPromise = null;
 
-function withTimeout(promise, ms = 12000) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(
-        () => reject(new Error('Tiempo de espera agotado al conectar con Firestore.')),
-        ms
-      )
-    ),
-  ]);
-}
-
 export function isCloudEnabled() {
   return Boolean(db && auth);
 }
@@ -93,26 +81,35 @@ export async function createSackInCloud(sackData) {
   const id = sackData.id || generateSackId(sackData.ownerName);
 
   if (!db || !auth) {
+    console.error('Firebase no inicializado:', { db: !!db, auth: !!auth });
     return { ...sackData, id, ownerUid: null };
   }
 
-  const user = await withTimeout(ensureAnonymousAuth());
-  const ownerUid = user?.uid || null;
-  const fullSack = { ...sackData, id, ownerUid };
+  try {
+    console.log('1. Iniciando sesión anónima...');
+    const user = await ensureAnonymousAuth();
+    console.log('2. Sesión lista, UID:', user?.uid);
 
-  const ref = doc(db, 'sacks', id);
-  await withTimeout(
-    setDoc(ref, {
+    const ownerUid = user?.uid || null;
+    const fullSack = { ...sackData, id, ownerUid };
+
+    console.log('3. Guardando saco en Firestore...', id);
+    const ref = doc(db, 'sacks', id);
+    await setDoc(ref, {
       ownerUid,
       ownerName: fullSack.ownerName,
       bearColor: fullSack.bearColor,
       bearAccessory: fullSack.bearAccessory,
       gifts: [],
       createdAt: serverTimestamp(),
-    })
-  );
+    });
 
-  return fullSack;
+    console.log('4. ¡Saco guardado con éxito!');
+    return fullSack;
+  } catch (err) {
+    console.error('ERROR REAL DE FIREBASE:', err?.code, err?.message, err);
+    throw err;
+  }
 }
 
 export async function fetchSackFromCloud(sackId) {
@@ -121,7 +118,7 @@ export async function fetchSackFromCloud(sackId) {
   await ensureAnonymousAuth().catch(() => null);
 
   const ref = doc(db, 'sacks', sackId);
-  const snap = await withTimeout(getDoc(ref));
+  const snap = await getDoc(ref);
   if (!snap.exists()) return null;
 
   const data = snap.data();
@@ -138,26 +135,22 @@ export async function fetchSackFromCloud(sackId) {
 export async function addGiftToCloudSack(sackId, gift) {
   if (!db || !sackId) return;
 
-  await withTimeout(ensureAnonymousAuth());
+  await ensureAnonymousAuth();
 
   const ref = doc(db, 'sacks', sackId);
-  await withTimeout(
-    updateDoc(ref, {
-      gifts: arrayUnion(gift),
-    })
-  );
+  await updateDoc(ref, {
+    gifts: arrayUnion(gift),
+  });
 }
 
 export async function updateBearInCloudSack(sackId, bearColor, bearAccessory) {
   if (!db || !sackId) return;
 
-  await withTimeout(ensureAnonymousAuth());
+  await ensureAnonymousAuth();
 
   const ref = doc(db, 'sacks', sackId);
-  await withTimeout(
-    updateDoc(ref, {
-      bearColor,
-      bearAccessory,
-    })
-  );
+  await updateDoc(ref, {
+    bearColor,
+    bearAccessory,
+  });
 }
