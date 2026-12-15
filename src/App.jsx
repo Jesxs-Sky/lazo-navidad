@@ -74,6 +74,7 @@ export default function App() {
   // Estados de carga y sincronización en la nube
   const [isLoadingSack, setIsLoadingSack] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSendingGift, setIsSendingGift] = useState(false);
   const [syncError, setSyncError] = useState('');
 
   // Estado del formulario de creación
@@ -104,12 +105,10 @@ export default function App() {
   const daysLeft = getDaysUntilChristmas();
   const canOpenGifts = isChristmasDayOrLater() || isPreview25Url;
 
-  // Inicializa la sesión anónima al entrar
   useEffect(() => {
     ensureAnonymousAuth().catch(() => {});
   }, []);
 
-  // Sincronización con el historial del navegador, Auth y Firestore
   useEffect(() => {
     let active = true;
 
@@ -119,7 +118,6 @@ export default function App() {
       setIsPreview25Url(Boolean(route.preview25));
       setSyncError('');
 
-      // 1. Ruta con ID de saco en Firestore (#/saco?id=...)
       if (route.sackId) {
         setView('sack');
         const localMatchesId = Boolean(savedLocal && savedLocal.id === route.sackId);
@@ -153,9 +151,11 @@ export default function App() {
           } else if (!localMatchesId) {
             setSyncError('No encontramos este saco. Verifica que el enlace esté completo.');
           }
-        } catch {
+        } catch (err) {
           if (active && !localMatchesId) {
-            setSyncError('No pudimos conectar con el servidor en este momento. Intenta recargar.');
+            setSyncError(
+              err?.message || 'No pudimos conectar con el servidor en este momento. Intenta recargar.'
+            );
           }
         } finally {
           if (active) setIsLoadingSack(false);
@@ -163,7 +163,6 @@ export default function App() {
         return;
       }
 
-      // 2. Compatibilidad con enlaces codificados antiguos (?s=...)
       const sharedFromUrl = decodeSharedPayload(route.sharedParam);
       if (sharedFromUrl) {
         const ownsThis = Boolean(
@@ -178,7 +177,6 @@ export default function App() {
         return;
       }
 
-      // 3. Vista /saco sin parámetros -> abrir el saco guardado localmente
       if (route.view === 'sack') {
         if (!savedLocal) {
           navigateTo('/crear', { replace: true });
@@ -209,8 +207,8 @@ export default function App() {
         return;
       }
 
-      if (savedLocal && !sack) {
-        setSack(savedLocal);
+      if (savedLocal) {
+        setSack((prev) => prev || savedLocal);
         setIsOwnSack(true);
       }
 
@@ -268,8 +266,12 @@ export default function App() {
       const fullUrl = buildShareableSackUrl(createdSack);
       const hashPart = fullUrl.slice(fullUrl.indexOf('#'));
       navigateTo(hashPart);
-    } catch {
-      setSyncError('No se pudo guardar el saco en la nube. Revisa tu conexión e intenta de nuevo.');
+    } catch (err) {
+      setSyncError(
+        err?.code
+          ? `No se pudo guardar el saco (${err.code}). Revisa tu conexión e intenta de nuevo.`
+          : err?.message || 'No se pudo guardar el saco en la nube. Revisa tu conexión e intenta de nuevo.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -277,44 +279,73 @@ export default function App() {
 
   const handleUpdateBearInSack = async (nextColor, nextAccessory) => {
     if (!sack || !isOwnSack) return;
+    const prevSack = sack;
     const updated = {
       ...sack,
       bearColor: nextColor,
       bearAccessory: nextAccessory,
     };
     setSack(updated);
-    saveLocalSack(updated);
+    setSyncError('');
 
     if (sack.id) {
       try {
         await updateBearInCloudSack(sack.id, nextColor, nextAccessory);
-      } catch {
-        setSyncError('No se pudo guardar el cambio del oso en la nube.');
+        saveLocalSack(updated);
+      } catch (err) {
+        setSack(prevSack);
+        setSyncError(
+          err?.code
+            ? `No se pudo guardar el cambio del oso (${err.code}).`
+            : err?.message || 'No se pudo guardar el cambio del oso en la nube.'
+        );
       }
+    } else {
+      saveLocalSack(updated);
     }
   };
 
   const handleAddGift = async (newGift) => {
-    if (!sack) return;
+    if (!sack || isSendingGift) return;
 
-    const updated = {
-      ...sack,
-      gifts: [...sack.gifts, newGift],
+    setIsSendingGift(true);
+    setSyncError('');
+
+    const cleanGift = {
+      id: String(newGift.id),
+      sender: String(newGift.sender).trim().slice(0, 28),
+      boxId: String(newGift.boxId || 'carmesi'),
+      fontId: String(newGift.fontId || 'editorial'),
+      tagId: String(newGift.tagId || 'carino'),
+      message: String(newGift.message).trim().slice(0, 280),
+      createdAt: String(newGift.createdAt || new Date().toISOString().slice(0, 10)).slice(0, 20),
     };
-    setSack(updated);
-    setLastDroppedBoxId(newGift.boxId || 'carmesi');
-    setDropCounter((c) => c + 1);
 
-    if (isOwnSack) {
-      saveLocalSack(updated);
-    }
-
-    if (sack.id) {
-      try {
-        await addGiftToCloudSack(sack.id, newGift);
-      } catch {
-        setSyncError('El regalo se vio en pantalla, pero hubo un error al enviarlo a la nube.');
+    try {
+      if (sack.id) {
+        await addGiftToCloudSack(sack.id, cleanGift);
       }
+
+      const updated = {
+        ...sack,
+        gifts: [...sack.gifts, cleanGift],
+      };
+      setSack(updated);
+      setLastDroppedBoxId(cleanGift.boxId || 'carmesi');
+      setDropCounter((c) => c + 1);
+
+      if (isOwnSack) {
+        saveLocalSack(updated);
+      }
+    } catch (err) {
+      console.error('Error al enviar regalo a Firestore:', err);
+      setSyncError(
+        err?.code
+          ? `No se pudo guardar el regalo en la nube (${err.code}: ${err.message}).`
+          : err?.message || 'Hubo un error al enviar el regalo a la nube.'
+      );
+    } finally {
+      setIsSendingGift(false);
     }
   };
 
@@ -374,7 +405,6 @@ export default function App() {
       />
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-6">
-        {/* ================= VISTA 1: PORTADA ESTRUCTURADA ================= */}
         {view === 'landing' && (
           <div className="py-8 sm:py-12 space-y-20">
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
@@ -454,7 +484,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* Sección 2: Cómo funciona */}
             <section id="como-funciona" className="pt-4 scroll-mt-24">
               <div className="max-w-xl mb-8">
                 <h2 className="font-display text-2xl sm:text-3xl text-[#1F1A17]">
@@ -504,7 +533,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* Sección 3: Vista previa de apertura */}
             <section
               id="apertura-navidad"
               className="rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/10 p-6 sm:p-10 scroll-mt-24"
@@ -592,7 +620,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= VISTA 2: CREAR Y PERSONALIZAR ================= */}
         {view === 'create' && (
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-8 sm:py-12">
             <div className="lg:col-span-6 reveal-stagger-1">
@@ -760,7 +787,6 @@ export default function App() {
           </section>
         )}
 
-        {/* ================= VISTA 3: SACO COMPARTIDO ================= */}
         {view === 'sack' && (
           <section className="max-w-3xl mx-auto py-8 sm:py-10">
             {syncError && (
@@ -771,10 +797,10 @@ export default function App() {
                 <span>{syncError}</span>
                 <button
                   type="button"
-                  onClick={() => navigateTo('/crear')}
+                  onClick={() => setSyncError('')}
                   className="px-3.5 py-1.5 rounded-xl bg-[#C83E34] text-[#FFFDF9] text-xs font-medium shrink-0"
                 >
-                  Crear saco nuevo
+                  Cerrar
                 </button>
               </div>
             )}
@@ -805,15 +831,15 @@ export default function App() {
                       : 'Los mensajes permanecerán guardados dentro del saco hasta el 25 de diciembre.'}
                   </p>
 
-                  {/* Barra de acciones */}
                   <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
+                      disabled={isSendingGift}
                       onClick={() => setIsGiftModalOpen(true)}
-                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#C83E34] hover:bg-[#B2332A] text-[#FFFDF9] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
+                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#C83E34] hover:bg-[#B2332A] disabled:opacity-60 text-[#FFFDF9] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
                     >
                       <Gift size={16} strokeWidth={1.5} aria-hidden="true" />
-                      Dejar un regalo
+                      {isSendingGift ? 'Guardando regalo...' : 'Dejar un regalo'}
                     </button>
 
                     <button
@@ -838,7 +864,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Panel desplegable de edición rápida del oso (solo dueño verificado) */}
                 {isCustomizingBear && isOwnSack && (
                   <div className="mt-6 rounded-2xl bg-[#FFFDF9] border border-[#1F1A17]/12 p-5 animate-card-reveal">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -899,7 +924,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Lista de regalos recibidos */}
                 <div className="mt-10 reveal-stagger-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <h2 className="text-base font-medium text-[#1F1A17] tabular-nums">
@@ -1000,7 +1024,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Tarjeta postal abierta el 25 de diciembre */}
                 {openedGift && canOpenGifts && (
                   <div
                     key={openedGift.id}
@@ -1051,7 +1074,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Pie de página legal completo */}
       <footer className="w-full max-w-6xl mx-auto px-6 py-8 mt-12 border-t border-[#1F1A17]/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5C5349]">
         <span>Lazo · Regalos y dedicatorias navideñas</span>
 

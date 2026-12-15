@@ -25,16 +25,18 @@ const app = hasConfig
     ? getApps()[0]
     : initializeApp(firebaseConfig)
   : null;
+
 const db = app
   ? initializeFirestore(app, {
       experimentalForceLongPolling: true,
     })
   : null;
+
 const auth = app ? getAuth(app) : null;
 
 let authPromise = null;
 
-function withTimeout(promise, ms = 12000) {
+function withTimeout(promise, ms = 15000) {
   return Promise.race([
     promise,
     new Promise((_, reject) =>
@@ -136,7 +138,9 @@ export async function fetchSackFromCloud(sackId) {
 }
 
 export async function addGiftToCloudSack(sackId, gift) {
-  if (!db || !sackId) return;
+  if (!db || !sackId) {
+    throw new Error('La base de datos en la nube no está disponible para este saco.');
+  }
 
   await withTimeout(ensureAnonymousAuth());
 
@@ -149,7 +153,9 @@ export async function addGiftToCloudSack(sackId, gift) {
 }
 
 export async function updateBearInCloudSack(sackId, bearColor, bearAccessory) {
-  if (!db || !sackId) return;
+  if (!db || !sackId) {
+    throw new Error('La base de datos en la nube no está disponible para este saco.');
+  }
 
   await withTimeout(ensureAnonymousAuth());
 
