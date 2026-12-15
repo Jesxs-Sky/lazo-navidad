@@ -59,11 +59,11 @@ function decodeSharedPayload(raw) {
   }
 }
 
-function isChristmasDayOrLater() {
+function isChristmasDay() {
   const now = new Date();
   const month = now.getMonth(); // 0 = enero, 11 = diciembre
   const day = now.getDate();
-  return month === 11 && day >= 25;
+  return month === 11 && day === 25;
 }
 
 export default function App() {
@@ -103,7 +103,7 @@ export default function App() {
   const sceneCaptureRef = useRef(null);
 
   const daysLeft = getDaysUntilChristmas();
-  const canOpenGifts = isChristmasDayOrLater() || isPreview25Url;
+  const canOpenGifts = isChristmasDay() || isPreview25Url;
 
   useEffect(() => {
     ensureAnonymousAuth().catch(() => {});
@@ -500,7 +500,7 @@ export default function App() {
                     <Palette size={18} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <h3 className="text-base font-medium text-[#1F1A17]">
-                    1. Elige tu oso y tu nombre
+1. Elige tu oso y tu nombre
                   </h3>
                   <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
                     Selecciona el color de pelaje y el accesorio del oso que acompañará a Santa junto al saco.
@@ -512,7 +512,7 @@ export default function App() {
                     <Share2 size={18} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <h3 className="text-base font-medium text-[#1F1A17]">
-                    2. Comparte tu postal y enlace
+2. Comparte tu postal y enlace
                   </h3>
                   <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
                     Descarga la imagen de tu escena 3D para tus historias y deja el enlace para que tus amigos guarden sus regalos.
@@ -524,7 +524,7 @@ export default function App() {
                     <Gift size={18} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <h3 className="text-base font-medium text-[#1F1A17]">
-                    3. Ábrelos el 25 de diciembre
+3. Ábrelos el 25 de diciembre
                   </h3>
                   <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
                     Verás quién dejó cada regalo desde el primer momento, pero las cartas se revelan en Navidad.
