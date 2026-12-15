@@ -2,6 +2,7 @@ import { initializeApp, getApps } from 'firebase/app';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import {
   initializeFirestore,
+  setLogLevel,
   doc,
   getDoc,
   setDoc,
@@ -9,6 +10,8 @@ import {
   arrayUnion,
   serverTimestamp,
 } from 'firebase/firestore';
+
+setLogLevel('debug');
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim(),
