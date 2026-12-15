@@ -59,11 +59,10 @@ function decodeSharedPayload(raw) {
   }
 }
 
-function isChristmasDay() {
+function isUnlockedFromChristmas() {
   const now = new Date();
-  const month = now.getMonth(); // 0 = enero, 11 = diciembre
-  const day = now.getDate();
-  return month === 11 && day === 25;
+  const unlockDate = new Date(2026, 11, 25, 0, 0, 0, 0); // 25 de diciembre de 2026
+  return now >= unlockDate;
 }
 
 export default function App() {
@@ -103,7 +102,7 @@ export default function App() {
   const sceneCaptureRef = useRef(null);
 
   const daysLeft = getDaysUntilChristmas();
-  const canOpenGifts = isChristmasDay() || isPreview25Url;
+  const canOpenGifts = isUnlockedFromChristmas() || isPreview25Url;
 
   useEffect(() => {
     ensureAnonymousAuth().catch(() => {});
@@ -500,7 +499,7 @@ export default function App() {
                     <Palette size={18} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <h3 className="text-base font-medium text-[#1F1A17]">
-1. Elige tu oso y tu nombre
+                    1. Elige tu oso y tu nombre
                   </h3>
                   <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
                     Selecciona el color de pelaje y el accesorio del oso que acompañará a Santa junto al saco.
@@ -512,7 +511,7 @@ export default function App() {
                     <Share2 size={18} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <h3 className="text-base font-medium text-[#1F1A17]">
-2. Comparte tu postal y enlace
+                    2. Comparte tu postal y enlace
                   </h3>
                   <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
                     Descarga la imagen de tu escena 3D para tus historias y deja el enlace para que tus amigos guarden sus regalos.
@@ -524,10 +523,10 @@ export default function App() {
                     <Gift size={18} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <h3 className="text-base font-medium text-[#1F1A17]">
-3. Ábrelos el 25 de diciembre
+                    3. Ábrelos desde el 25 de diciembre
                   </h3>
                   <p className="text-sm text-[#5C5349] leading-relaxed mt-2">
-                    Verás quién dejó cada regalo desde el primer momento, pero las cartas se revelan en Navidad.
+                    Verás quién dejó cada regalo desde el primer momento, y las cartas se abren a partir del 25 de diciembre para siempre.
                   </p>
                 </article>
               </div>
@@ -543,7 +542,7 @@ export default function App() {
                     El misterio se guarda hasta Navidad
                   </h2>
                   <p className="text-sm sm:text-base text-[#5C5349] leading-relaxed mt-3">
-                    Mientras llegan los regalos, cada paquete muestra únicamente el nombre de quien lo envió. Cuando llega el 25 de diciembre, las cajas se transforman en postales abiertas.
+                    Mientras llegan los regalos, cada paquete muestra únicamente el nombre de quien lo envió. A partir del 25 de diciembre, las cajas quedan abiertas para siempre y puedes seguir recibiendo regalos.
                   </p>
 
                   <button
@@ -587,7 +586,7 @@ export default function App() {
                             </span>
                           </div>
                           <p className="text-sm text-[#5C5349] mt-0.5">
-                            Guardado en el saco · Disponible el 25 de diciembre
+                            Guardado en el saco · Disponible desde el 25 de diciembre
                           </p>
                         </div>
                       </div>
@@ -606,7 +605,7 @@ export default function App() {
                           </span>
                         </div>
                         <span className="text-xs text-[#2D5A44] font-medium">
-                          25 de diciembre
+                          Desde el 25 de diciembre
                         </span>
                       </div>
                       <p className="text-sm sm:text-base leading-relaxed text-[#5C5349]">
@@ -827,7 +826,7 @@ export default function App() {
                   </h1>
                   <p className="text-sm sm:text-base text-[#5C5349] mt-1.5">
                     {canOpenGifts
-                      ? 'Ya es 25 de diciembre. Selecciona cualquier caja para abrir su postal.'
+                      ? 'Los regalos ya están abiertos para siempre. Selecciona cualquier caja para leer su postal.'
                       : 'Los mensajes permanecerán guardados dentro del saco hasta el 25 de diciembre.'}
                   </p>
 
@@ -1005,7 +1004,7 @@ export default function App() {
                                 <p className="text-xs text-[#5C5349] mt-0.5">
                                   {canOpenGifts
                                     ? 'Toca para abrir postal'
-                                    : 'Disponible el 25 de diciembre'}
+                                    : 'Disponible desde el 25 de diciembre'}
                                 </p>
                               </div>
                             </div>
