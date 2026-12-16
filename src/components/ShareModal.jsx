@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, Download, Copy, Check, Share2 } from 'lucide-react';
+import { X, Download, Copy, Check, Share2, ExternalLink } from 'lucide-react';
 import { generateShareCardDataUrl } from '../utils/shareCardGenerator.js';
 
 function dataUrlToBlob(dataUrl) {
@@ -15,6 +15,11 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: mime });
 }
 
+function isInstagramInAppBrowser() {
+  if (typeof navigator === 'undefined') return false;
+  return /Instagram/i.test(navigator.userAgent || '');
+}
+
 export default function ShareModal({
   isOpen,
   ownerName,
@@ -28,6 +33,8 @@ export default function ShareModal({
   const [statusNote, setStatusNote] = useState('');
   const [copied, setCopied] = useState(false);
   const [sharing, setSharing] = useState(false);
+
+  const inInstagram = isInstagramInAppBrowser();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -54,7 +61,7 @@ export default function ShareModal({
     )
       .then((url) => {
         if (!active) return;
-        if (url && typeof url === 'string') {
+        if (url && typeof url === 'string' && url.startsWith('data:image/')) {
           setCardDataUrl(url);
         } else {
           setGenError(true);
@@ -88,9 +95,34 @@ export default function ShareModal({
     }
   };
 
+  const handleOpenImageTab = () => {
+    if (!cardDataUrl) return;
+    setStatusNote('');
+    try {
+      const blob = dataUrlToBlob(cardDataUrl);
+      const blobUrl = URL.createObjectURL(blob);
+      const opened = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        window.location.href = blobUrl;
+      }
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+    } catch {
+      setStatusNote('Toma una captura de pantalla de la postal para guardarla.');
+    }
+  };
+
   const handleDownloadImage = () => {
     if (!cardDataUrl) return;
     setStatusNote('');
+
+    if (inInstagram) {
+      handleOpenImageTab();
+      setStatusNote(
+        'El navegador de Instagram suele bloquear descargas directas. Si no abre o guarda, toma una captura de pantalla de la postal.'
+      );
+      return;
+    }
+
     const safeName = ownerName.toLowerCase().replace(/[^a-z0-9]+/gi, '-') || 'navidad';
     const fileName = `lazo-${safeName}.png`;
 
@@ -105,9 +137,8 @@ export default function ShareModal({
       link.click();
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
-      setStatusNote('Si tu navegador no descarga automáticamente, mantén presionada la imagen para guardarla.');
     } catch {
-      setStatusNote('No se pudo iniciar la descarga directa; mantén presionada la imagen para guardarla.');
+      handleOpenImageTab();
     }
   };
 
@@ -131,7 +162,6 @@ export default function ShareModal({
           return;
         } catch (fileErr) {
           if (fileErr?.name === 'AbortError') return;
-          // Si el navegador (como el de Instagram) rechaza compartir archivos, intentamos compartir el enlace
         }
       }
 
@@ -140,10 +170,10 @@ export default function ShareModal({
         text: 'Déjame un regalo navideño en mi saco antes del 25 de diciembre',
         url: shareUrl,
       });
-      setStatusNote('Este navegador no permite adjuntar la imagen directo; usa "Descargar imagen" para subir la postal.');
+      setStatusNote('Este navegador no permite adjuntar la imagen aquí; usa "Abrir imagen" o toma captura de pantalla.');
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        setStatusNote('No se pudo abrir el menú de compartir aquí. Usa "Descargar imagen" o "Copiar enlace".');
+        setStatusNote('No se pudo abrir el menú aquí. Usa "Abrir imagen" o toma captura de pantalla.');
       }
     } finally {
       setSharing(false);
@@ -164,7 +194,9 @@ export default function ShareModal({
               Compartir tu saco
             </h2>
             <p className="text-sm text-[#5C5349] mt-1">
-              Descarga la postal para tus historias y pega tu enlace para que tus amigos entren.
+              {inInstagram
+                ? 'En Instagram puedes tomar captura de pantalla o abrir la imagen y copiar tu enlace.'
+                : 'Descarga la postal para tus historias y pega tu enlace para que tus amigos entren.'}
             </p>
           </div>
 
@@ -184,7 +216,8 @@ export default function ShareModal({
             <img
               src={cardDataUrl}
               alt={`Postal compartible del saco navideño de ${ownerName}`}
-              className="w-56 sm:w-64 h-auto rounded-xl shadow-sm border border-[#1F1A17]/10"
+              style={{ WebkitTouchCallout: 'default' }}
+              className="w-56 sm:w-64 h-auto rounded-xl shadow-sm border border-[#1F1A17]/10 select-auto"
             />
           ) : genError ? (
             <div className="w-56 h-80 flex items-center justify-center text-center px-4 text-xs text-[#C83E34]">
@@ -211,8 +244,17 @@ export default function ShareModal({
             disabled={!cardDataUrl}
             className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#C83E34] hover:bg-[#B2332A] disabled:opacity-50 text-[#FFFDF9] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
           >
-            <Download size={16} strokeWidth={1.5} aria-hidden="true" />
-            Descargar imagen
+            {inInstagram ? (
+              <>
+                <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
+                Abrir imagen
+              </>
+            ) : (
+              <>
+                <Download size={16} strokeWidth={1.5} aria-hidden="true" />
+                Descargar imagen
+              </>
+            )}
           </button>
 
           {typeof navigator !== 'undefined' && navigator.share ? (
