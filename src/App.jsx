@@ -814,6 +814,7 @@ export default function App() {
                     gifts={sack.gifts}
                     dropTrigger={dropCounter}
                     lastDroppedBoxId={lastDroppedBoxId}
+                    isUnlockedSeason={canOpenGifts}
                     captureRef={sceneCaptureRef}
                     onSackClick={() => setIsGiftModalOpen(true)}
                     interactiveHint="Toca el saco 3D para dejar un regalo o arrastra para girar"
@@ -821,6 +822,13 @@ export default function App() {
                 </div>
 
                 <div className="text-center mt-6 reveal-stagger-2">
+                  {canOpenGifts && (
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F2ECE1] border border-[#C49A45]/50 text-xs font-medium text-[#2D5A44] mb-2">
+                      <Unlock size={13} strokeWidth={1.6} aria-hidden="true" />
+                      <span>¡Navidad abierta! Regalos listos para leer</span>
+                    </div>
+                  )}
+
                   <h1 className="font-display text-3xl sm:text-4xl text-[#1F1A17]">
                     El saco de {sack.ownerName}
                   </h1>

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RotateCcw, Sparkles } from 'lucide-react';
+import { RotateCcw, Sparkles, PartyPopper } from 'lucide-react';
 import { BEAR_COLORS, GIFT_BOXES } from '../data/catalog.js';
 import {
   createPlushBumpTexture,
@@ -16,6 +16,7 @@ export default function SantaScene3D({
   gifts = [],
   dropTrigger = 0,
   lastDroppedBoxId = 'carmesi',
+  isUnlockedSeason = false,
   onSackClick,
   captureRef,
   interactiveHint = 'Arrastra para girar · Toca al oso o el saco',
@@ -49,6 +50,8 @@ export default function SantaScene3D({
     currentRotationY: 0,
     targetRotationX: 0.08,
     currentRotationX: 0.08,
+    isUnlockedSeason,
+    hasPlayedUnlockCelebration: false,
     onSackClickRef: onSackClick,
   });
 
@@ -314,7 +317,7 @@ export default function SantaScene3D({
 
     santaGroup.add(santaHeadGroup);
 
-    // Brazo derecho articulado desde el hombro para celebrar cuando llega un regalo
+    // Brazo derecho articulado desde el hombro para celebrar
     const santaRightArmPivot = new THREE.Group();
     santaRightArmPivot.position.set(0.42, 1.32, 0.12);
     santaRightArmPivot.rotation.z = -0.82;
@@ -384,7 +387,7 @@ export default function SantaScene3D({
     sackGroup.add(peekingGroup);
     sceneStateRef.current.peekingGroup = peekingGroup;
 
-    // Caja animada que cae al enviar un regalo (toma el color elegido)
+    // Caja animada que cae al enviar un regalo
     const droppingBox = new THREE.Group();
     const dropCubeMat = new THREE.MeshStandardMaterial({ color: '#C83E34', roughness: 0.45 });
     const dropRibbonMat = new THREE.MeshStandardMaterial({ color: '#E7C88B', roughness: 0.35 });
@@ -399,7 +402,7 @@ export default function SantaScene3D({
     sackGroup.add(droppingBox);
     sceneStateRef.current.droppingBox = droppingBox;
 
-    // Sistema de chispas doradas al recibir un regalo
+    // Sistema de chispas doradas
     const sparkleCount = 18;
     const sparklePositions = new Float32Array(sparkleCount * 3);
     const sparkleVelocities = Array.from({ length: sparkleCount }, () => ({
@@ -793,7 +796,7 @@ export default function SantaScene3D({
         posAttr.needsUpdate = true;
       }
 
-      // ===== CELEBRACIÓN CONJUNTA DE SANTA Y EL OSO AL RECIBIR REGALO =====
+      // ===== CELEBRACIÓN CONJUNTA DE SANTA Y EL OSO AL RECIBIR REGALO O EN APERTURA =====
       if (state.celebrationTimer > 0) {
         state.celebrationTimer = Math.max(0, state.celebrationTimer - delta * 0.72);
         const t = 1 - state.celebrationTimer; // 0 -> 1
@@ -859,7 +862,7 @@ export default function SantaScene3D({
         }
       }
 
-      // Chispas doradas al guardar regalo
+      // Chispas doradas al guardar regalo o celebrar apertura
       if (state.sparkleProgress >= 0 && state.sparkleProgress < 1) {
         state.sparkleProgress = Math.min(1, state.sparkleProgress + delta / 0.7);
         const t = state.sparkleProgress;
@@ -892,6 +895,17 @@ export default function SantaScene3D({
     };
 
     animate();
+
+    // Celebración inicial cuando el saco ya está abierto por fecha (25 de diciembre)
+    if (
+      sceneStateRef.current.isUnlockedSeason &&
+      !sceneStateRef.current.hasPlayedUnlockCelebration
+    ) {
+      sceneStateRef.current.hasPlayedUnlockCelebration = true;
+      sceneStateRef.current.celebrationTimer = 1.0;
+      sceneStateRef.current.sackSquash = 1.0;
+      sceneStateRef.current.sparkleProgress = 0;
+    }
 
     if (captureRef) {
       captureRef.current = () => {
@@ -991,6 +1005,18 @@ export default function SantaScene3D({
     }
   }, [dropTrigger, lastDroppedBoxId]);
 
+  // Si el estado de apertura del 25 de diciembre cambia con la escena montada
+  useEffect(() => {
+    const state = sceneStateRef.current;
+    state.isUnlockedSeason = isUnlockedSeason;
+    if (isUnlockedSeason && !state.hasPlayedUnlockCelebration) {
+      state.hasPlayedUnlockCelebration = true;
+      state.celebrationTimer = 1.0;
+      state.sackSquash = 1.0;
+      state.sparkleProgress = 0;
+    }
+  }, [isUnlockedSeason]);
+
   const handleResetView = () => {
     sceneStateRef.current.targetRotationY = 0;
     sceneStateRef.current.targetRotationX = 0.08;
@@ -998,6 +1024,12 @@ export default function SantaScene3D({
 
   const handleWaveBear = () => {
     sceneStateRef.current.bearWaveTimer = 1.0;
+  };
+
+  const handleCelebrate = () => {
+    sceneStateRef.current.celebrationTimer = 1.0;
+    sceneStateRef.current.sackSquash = 1.0;
+    sceneStateRef.current.sparkleProgress = 0;
   };
 
   const bearLabel = (BEAR_COLORS.find((b) => b.id === bearColorId) || BEAR_COLORS[0]).name;
@@ -1015,6 +1047,18 @@ export default function SantaScene3D({
         <span>{interactiveHint}</span>
 
         <div className="flex items-center gap-1.5">
+          {isUnlockedSeason && (
+            <button
+              type="button"
+              onClick={handleCelebrate}
+              aria-label="Repetir celebración navideña"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F2ECE1] hover:bg-[#E7DEC9] text-[#1F1A17] transition-[transform,background-color] duration-150 active:scale-[0.98]"
+            >
+              <PartyPopper size={14} strokeWidth={1.5} aria-hidden="true" />
+              Celebrar
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleWaveBear}
