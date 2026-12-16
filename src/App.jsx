@@ -10,12 +10,14 @@ import {
   SlidersHorizontal,
   RefreshCw,
   Tag,
+  Coffee,
 } from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
 import SantaScene3D from './components/SantaScene3D.jsx';
 import GiftModal from './components/GiftModal.jsx';
 import ShareModal from './components/ShareModal.jsx';
 import LegalModal from './components/LegalModal.jsx';
+import SupportModal from './components/SupportModal.jsx';
 import CookieBanner from './components/CookieBanner.jsx';
 import {
   BEAR_COLORS,
@@ -95,8 +97,9 @@ export default function App() {
   // Demo interactiva en portada
   const [sampleCardOpen, setSampleCardOpen] = useState(false);
 
-  // Modal legal
+  // Modales legal y de apoyo
   const [legalTab, setLegalTab] = useState(null);
+  const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
 
   // Referencia para fotografiar el canvas 3D
   const sceneCaptureRef = useRef(null);
@@ -1082,7 +1085,18 @@ export default function App() {
       </main>
 
       <footer className="w-full max-w-6xl mx-auto px-6 py-8 mt-12 border-t border-[#1F1A17]/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5C5349]">
-        <span>Lazo · Regalos y dedicatorias navideñas</span>
+        <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
+          <span>Lazo · Regalos y dedicatorias navideñas</span>
+
+          <button
+            type="button"
+            onClick={() => setIsSupportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF9] hover:bg-[#F2ECE1] border border-[#1F1A17]/12 text-[#1F1A17] font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
+          >
+            <Coffee size={13} strokeWidth={1.7} className="text-[#C83E34]" aria-hidden="true" />
+            <span>Invítame un café</span>
+          </button>
+        </div>
 
         <nav aria-label="Enlaces legales" className="flex flex-wrap items-center justify-center gap-4">
           <button
@@ -1144,6 +1158,11 @@ export default function App() {
         onSelectTab={setLegalTab}
         onClose={() => setLegalTab(null)}
         onDeleteAllData={handleDeleteAll}
+      />
+
+      <SupportModal
+        isOpen={isSupportModalOpen}
+        onClose={() => setIsSupportModalOpen(false)}
       />
 
       <CookieBanner onOpenPolicy={() => setLegalTab('cookies')} />
