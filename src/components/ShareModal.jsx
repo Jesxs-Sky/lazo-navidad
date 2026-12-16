@@ -2,6 +2,19 @@ import { useEffect, useState } from 'react';
 import { X, Download, Copy, Check, Share2 } from 'lucide-react';
 import { generateShareCardDataUrl } from '../utils/shareCardGenerator.js';
 
+function dataUrlToBlob(dataUrl) {
+  const parts = dataUrl.split(',');
+  const mimeMatch = parts[0].match(/:(.*?);/);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  const binary = atob(parts[1]);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
 export default function ShareModal({
   isOpen,
   ownerName,
@@ -11,22 +24,45 @@ export default function ShareModal({
   onClose,
 }) {
   const [cardDataUrl, setCardDataUrl] = useState(null);
+  const [genError, setGenError] = useState(false);
+  const [statusNote, setStatusNote] = useState('');
   const [copied, setCopied] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
 
     let active = true;
-    const snapshot = onCaptureScene ? onCaptureScene() : null;
+    setCardDataUrl(null);
+    setGenError(false);
+    setStatusNote('');
 
-    generateShareCardDataUrl({
-      ownerName,
-      giftCount,
-      shareUrl,
-      sceneSnapshotDataUrl: snapshot,
-    }).then((url) => {
-      if (active) setCardDataUrl(url);
-    });
+    let snapshot = null;
+    try {
+      snapshot = onCaptureScene ? onCaptureScene() : null;
+    } catch {
+      snapshot = null;
+    }
+
+    Promise.resolve(
+      generateShareCardDataUrl({
+        ownerName,
+        giftCount,
+        shareUrl,
+        sceneSnapshotDataUrl: snapshot,
+      })
+    )
+      .then((url) => {
+        if (!active) return;
+        if (url && typeof url === 'string') {
+          setCardDataUrl(url);
+        } else {
+          setGenError(true);
+        }
+      })
+      .catch(() => {
+        if (active) setGenError(true);
+      });
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') onClose();
@@ -42,6 +78,7 @@ export default function ShareModal({
   if (!isOpen) return null;
 
   const handleCopyUrl = async () => {
+    setStatusNote('');
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
@@ -53,35 +90,63 @@ export default function ShareModal({
 
   const handleDownloadImage = () => {
     if (!cardDataUrl) return;
-    const link = document.createElement('a');
+    setStatusNote('');
     const safeName = ownerName.toLowerCase().replace(/[^a-z0-9]+/gi, '-') || 'navidad';
-    link.download = `lazo-${safeName}.png`;
-    link.href = cardDataUrl;
-    link.click();
+    const fileName = `lazo-${safeName}.png`;
+
+    try {
+      const blob = dataUrlToBlob(cardDataUrl);
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.download = fileName;
+      link.href = blobUrl;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+      setStatusNote('Si tu navegador no descarga automáticamente, mantén presionada la imagen para guardarla.');
+    } catch {
+      setStatusNote('No se pudo iniciar la descarga directa; mantén presionada la imagen para guardarla.');
+    }
   };
 
   const handleNativeShare = async () => {
-    if (!cardDataUrl || !navigator.share) return;
+    if (!cardDataUrl || !navigator.share || sharing) return;
+    setSharing(true);
+    setStatusNote('');
+
     try {
-      const response = await fetch(cardDataUrl);
-      const blob = await response.blob();
+      const blob = dataUrlToBlob(cardDataUrl);
       const file = new File([blob], 'lazo-navidad.png', { type: 'image/png' });
+      const shareText = `Déjame un regalo navideño en mi saco antes del 25 de diciembre: ${shareUrl}`;
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: `El saco de ${ownerName} · Lazo`,
-          text: `Déjame un regalo navideño en mi saco antes del 25 de diciembre: ${shareUrl}`,
-          files: [file],
-        });
-      } else {
-        await navigator.share({
-          title: `El saco de ${ownerName} · Lazo`,
-          text: 'Déjame un regalo navideño en mi saco antes del 25 de diciembre',
-          url: shareUrl,
-        });
+        try {
+          await navigator.share({
+            title: `El saco de ${ownerName} · Lazo`,
+            text: shareText,
+            files: [file],
+          });
+          return;
+        } catch (fileErr) {
+          if (fileErr?.name === 'AbortError') return;
+          // Si el navegador (como el de Instagram) rechaza compartir archivos, intentamos compartir el enlace
+        }
       }
-    } catch {
-      // Usuario canceló el diálogo nativo
+
+      await navigator.share({
+        title: `El saco de ${ownerName} · Lazo`,
+        text: 'Déjame un regalo navideño en mi saco antes del 25 de diciembre',
+        url: shareUrl,
+      });
+      setStatusNote('Este navegador no permite adjuntar la imagen directo; usa "Descargar imagen" para subir la postal.');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setStatusNote('No se pudo abrir el menú de compartir aquí. Usa "Descargar imagen" o "Copiar enlace".');
+      }
+    } finally {
+      setSharing(false);
     }
   };
 
@@ -121,12 +186,22 @@ export default function ShareModal({
               alt={`Postal compartible del saco navideño de ${ownerName}`}
               className="w-56 sm:w-64 h-auto rounded-xl shadow-sm border border-[#1F1A17]/10"
             />
+          ) : genError ? (
+            <div className="w-56 h-80 flex items-center justify-center text-center px-4 text-xs text-[#C83E34]">
+              No se pudo generar la postal. Puedes copiar y compartir tu enlace directo abajo.
+            </div>
           ) : (
             <div className="w-56 h-80 flex items-center justify-center text-xs text-[#5C5349]">
               Generando imagen...
             </div>
           )}
         </div>
+
+        {statusNote && (
+          <p className="mt-3 text-xs text-[#5C5349] bg-[#FAF6EF] border border-[#1F1A17]/10 rounded-xl px-3.5 py-2.5">
+            {statusNote}
+          </p>
+        )}
 
         {/* Botones de descarga y compartir */}
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -144,10 +219,11 @@ export default function ShareModal({
             <button
               type="button"
               onClick={handleNativeShare}
-              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#F2ECE1] hover:bg-[#E7DEC9] text-[#1F1A17] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
+              disabled={!cardDataUrl || sharing}
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#F2ECE1] hover:bg-[#E7DEC9] disabled:opacity-50 text-[#1F1A17] text-sm font-medium transition-[transform,background-color] duration-150 active:scale-[0.98]"
             >
               <Share2 size={16} strokeWidth={1.5} aria-hidden="true" />
-              Compartir en apps
+              {sharing ? 'Compartiendo...' : 'Compartir en apps'}
             </button>
           ) : (
             <button
