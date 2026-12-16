@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, Download, Copy, Check, Share2, ExternalLink } from 'lucide-react';
+import { X, Download, Copy, Check, Share2, ExternalLink, Camera, Globe } from 'lucide-react';
 import { generateShareCardDataUrl } from '../utils/shareCardGenerator.js';
 
 function dataUrlToBlob(dataUrl) {
@@ -104,12 +104,14 @@ export default function ShareModal({
       const opened = window.open(blobUrl, '_blank', 'noopener,noreferrer');
       if (!opened) {
         setStatusNote(
-          'No se pudo abrir la pestaña automáticamente. Abre el enlace en Chrome/Safari o toma captura de pantalla.'
+          'No se pudo abrir la pestaña automáticamente. Toma una captura de pantalla o abre este enlace en Chrome/Safari.'
         );
       }
       setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
     } catch {
-      setStatusNote('Toma una captura de pantalla de la postal para guardarla.');
+      setStatusNote(
+        'Toma una captura de pantalla de la postal o abre el enlace en Chrome/Safari para descargarla.'
+      );
     }
   };
 
@@ -150,7 +152,7 @@ export default function ShareModal({
 
       handleOpenImageTab();
       setStatusNote(
-        'Instagram bloquea la descarga directa. Si no se guarda desde ahí, abre el enlace en Chrome/Safari o toma captura de pantalla.'
+        'Si no se descargó o compartió desde Instagram, toma una captura de pantalla o toca los tres puntos (⋯) y elige "Abrir en el navegador".'
       );
       return;
     }
@@ -189,12 +191,12 @@ export default function ShareModal({
         url: shareUrl,
       });
       setStatusNote(
-        'Este navegador no permite adjuntar la imagen aquí; usa "Abrir imagen" o toma captura de pantalla.'
+        'Este navegador no permite adjuntar la imagen aquí; toma una captura de pantalla o abre el enlace en Chrome/Safari.'
       );
     } catch (err) {
       if (err?.name !== 'AbortError') {
         setStatusNote(
-          'No se pudo abrir el menú aquí. Usa "Abrir imagen" o toma captura de pantalla.'
+          'No se pudo abrir el menú aquí. Toma una captura de pantalla o continúa en tu navegador.'
         );
       }
     } finally {
@@ -216,9 +218,7 @@ export default function ShareModal({
               Compartir tu saco
             </h2>
             <p className="text-sm text-[#5C5349] mt-1">
-              {inInstagram
-                ? 'En Instagram puedes intentar compartir la imagen, abrirla o tomar captura de pantalla.'
-                : 'Descarga la postal para tus historias y pega tu enlace para que tus amigos entren.'}
+              Descarga la postal para tus historias y pega tu enlace para que tus amigos entren.
             </p>
           </div>
 
@@ -231,6 +231,27 @@ export default function ShareModal({
             <X size={16} strokeWidth={1.5} />
           </button>
         </div>
+
+        {/* Instrucciones específicas para el navegador de Instagram */}
+        {inInstagram && (
+          <div className="mb-4 rounded-xl bg-[#FAF6EF] border border-[#C49A45]/45 p-3.5 text-xs text-[#1F1A17] space-y-2">
+            <p className="font-medium text-[#1F1A17]">
+              Estás en el navegador de Instagram
+            </p>
+            <div className="flex items-start gap-2 text-[#5C5349]">
+              <Camera size={15} strokeWidth={1.6} className="text-[#C83E34] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong className="text-[#1F1A17]">Captura de pantalla:</strong> toma una captura de esta postal y recórtala si la descarga directa falla aquí.
+              </span>
+            </div>
+            <div className="flex items-start gap-2 text-[#5C5349]">
+              <Globe size={15} strokeWidth={1.6} className="text-[#2D5A44] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong className="text-[#1F1A17]">Descargar en tu navegador:</strong> copia el enlace de abajo o toca los tres puntos (<span className="font-medium text-[#1F1A17]">⋯</span>) y selecciona <strong className="text-[#1F1A17]">Abrir en el navegador</strong> (Chrome o Safari) para descargar el archivo PNG.
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Vista previa de la imagen generada */}
         <div className="rounded-2xl bg-[#F2ECE1] border border-[#1F1A17]/10 p-4 flex justify-center">
